@@ -1,8 +1,8 @@
-# cpa-remote
+# :tv: Cardputer Adv Remote :keyboard:
 
 Modular universal **IR + BLE HID keyboard remote** firmware for the **M5Stack Cardputer-Adv** (`m5stack-stamps3`, ESP32-S3), themed with **Catppuccin Mocha** and built with PlatformIO + Arduino.
 
-## Features
+## :sparkles: Features
 
 - Flicker-free `240x135` `M5Canvas` sprite UI with pill status bar and live battery level.
 - Horizontal card launcher inspired by `M5Cardputer-UserDemo` (`,` / `/` move, `Enter` open, `` ` `` returns).
@@ -11,15 +11,15 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the **M5Stack Ca
 - Pre-configured **Apple TV** (IR NEC Pair ID `0xC5`), **BLE Remote** (`BLE + LG IR`), and **LG TV** (IR NEC) profiles.
 - Automatic post-build merged ESP32-S3 image (`cpa-remote-merged.bin`) ready for M5Launcher or web flashers.
 
-## BLE Remote (Apple TV BLE + LG TV IR)
+## :keyboard: BLE Remote (Apple TV BLE + LG TV IR)
 
-### Pairing
+### :link: Pairing
 
 1. In the launcher, press `/` to select **BLE Remote**, then press `Enter`.
 2. On Apple TV, open **Settings → Remotes and Devices → Bluetooth → Other Devices → `cpa-remote`**.
 3. Wait for the status pill to turn green (`BLE Connected`).
 
-### `BLE · NAV` Keybindings
+### :video_game: `BLE · NAV` Keybindings
 
 | Key | Action | Transport / Code |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the **M5Stack Ca
 
 In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text directly into Apple TV search and login fields (`Fn + ; . , /` for arrows, `Fn + Del` for `Esc`). Volume, mute, and power keys emit LG TV IR only in `NAV` mode (and work even before BLE connects).
 
-## Apple TV (IR) Keybindings
+## :tv: Apple TV (IR) Keybindings
 
 | Key | Action | NEC Code |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text dir
 | `Del` | MENU | `0x77E1C0C5` |
 | `` ` `` | Back to Devices | — |
 
-## LG TV (IR) Keybindings
+## :satellite: LG TV (IR) Keybindings
 
 | Key | Action | NEC Code |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text dir
 | `i` | INPUT | `0x20DFD02F` |
 | `` ` `` | Back to Devices | — |
 
-## Commands
+## :hammer_and_wrench: Commands
 
 Requires [Task](https://taskfile.dev/) and [PlatformIO Core](https://platformio.org/):
 
@@ -82,15 +82,15 @@ task check     # PlatformIO static analysis
 
 `platformio.ini` sets `upload_flags = --no-stub` at `460800` baud for reliable ESP32-S3 USB-Serial/JTAG flashing (note: `task erase` / `task eau` still require the esptool stub).
 
-## Flashing Cardputer-Adv
+## :zap: Flashing Cardputer-Adv
 
-### Download Mode (G0 Button)
+### :radio_button: Download Mode (G0 Button)
 
 1. Hold the **G0** button on the Cardputer-Adv.
 2. Connect USB-C (or press **Reset** while holding **G0**).
 3. Release **G0**, then run `task flash`.
 
-### M5Launcher / ESP32 Web Flasher
+### :rocket: M5Launcher / ESP32 Web Flasher
 
 Build with `task merge` to produce:
 
@@ -101,7 +101,7 @@ Build with `task merge` to produce:
 - **M5Launcher:** Copy `cpa-remote-merged.bin` (or `firmware.bin`) to the SD card and launch from the M5Launcher menu.
 - **esp32-web-flasher / esptool:** Flash `cpa-remote-merged.bin` at offset **`0x0`** with chip **`esp32s3`**.
 
-## Adding a Device
+## :heavy_plus_sign: Adding a Device
 
 1. Define a command array in [include/devices.h](include/devices.h) (set `code = 0` for unmapped placeholders):
 
