@@ -1,0 +1,62 @@
+---
+version: '3'
+
+vars:
+  PIO_ENV: '{{.PIO_ENV | default "m5stack-stamps3"}}'
+  PIO:
+    sh: command -v pio || echo "$HOME/.platformio/penv/bin/pio"
+  MERGED_BIN: '.pio/build/{{.PIO_ENV}}/cpa-remote-merged.bin'
+
+tasks:
+  build:
+    desc: Build firmware and generate merged binary
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}}'
+
+  upload:
+    desc: Flash firmware to Cardputer-Adv
+    aliases: [flash]
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}} --target upload'
+
+  monitor:
+    desc: Start serial monitor
+    cmds:
+      - '{{.PIO}} device monitor -e {{.PIO_ENV}}'
+
+  uam:
+    desc: Upload and monitor
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}} -t upload -t monitor'
+
+  eau:
+    desc: Erase flash and upload
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}} -t erase -t upload'
+
+  merge:
+    desc: Build and inspect merged binary for M5Launcher/web flasher
+    deps: [build]
+    cmds:
+      - test -s {{.MERGED_BIN}}
+      - ls -lh {{.MERGED_BIN}}
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}} --target clean'
+
+  erase:
+    desc: Erase ESP32-S3 flash memory
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}} --target erase'
+
+  check:
+    desc: Run PlatformIO static analysis
+    cmds:
+      - '{{.PIO}} check -e {{.PIO_ENV}}'
+
+  default:
+    cmds:
+      - task -l
+    silent: true

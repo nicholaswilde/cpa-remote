@@ -1,0 +1,38 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Python Virtualenv & Cache
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Temporary & Log files
+*.tmp
+*.log
+*.bak
+*.swp
+.cache/
+dist/
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# CodeGraph & Serena
+.codegraph/
+.serena/
+
+# RTK
+.rtk/*
+!.rtk/filters.toml
+
+# Agents
+.agents/*
+!.agents/skills/
+!.agents/rules/
+!.agents/skills_catalog.md
