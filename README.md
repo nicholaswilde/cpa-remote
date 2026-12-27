@@ -2,7 +2,7 @@
 
 [![Coveralls](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fcoveralls.io%2Frepos%2Fgithub%2Fnicholaswilde%2Fcpa-remote%2Fbadge.svg%3Fbranch%3Dmain&query=%2F%2F*%5Blocal-name()%3D'text'%5D%5Blast()%5D&label=Coveralls&style=for-the-badge&logo=coveralls)](https://coveralls.io/github/nicholaswilde/cpa-remote?branch=main)
 
-Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack Cardputer-Adv** (`m5stack-stamps3`, ESP32-S3)][https://shop.m5stack.com/products/m5stack-cardputer-adv-version-esp32-s3], themed with **Catppuccin Mocha** and built with PlatformIO + Arduino.
+Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack Cardputer-Adv**](https://shop.m5stack.com/products/m5stack-cardputer-adv-version-esp32-s3) (`m5stack-stamps3`, ESP32-S3), themed with **Catppuccin Mocha** and built with PlatformIO + Arduino.
 
 ## :sparkles: Features
 
