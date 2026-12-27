@@ -28,13 +28,16 @@ cpa-remote/
 │   ├── config_loader.h         # Runtime JSON + Flipper .ir config loader API
 │   ├── ir_learn_utils.h        # Pure C++17 Flipper .ir encoder, raw fallback & path sanitizer
 │   ├── ir_learner.h            # Isolated Grove Port.A IRrecv capture API
-│   ├── ir_types.h              # IrProtocol, MacroStep, IrCommand, DeviceMode, Device types
+│   ├── ir_types.h              # IrProtocol, WebhookAction, MacroStep, IrCommand, DeviceMode, Device types
 │   ├── devices.h               # Built-in default device builder declarations
+│   ├── lan_http.h              # Isolated ESP32 async LAN HTTP & streaming STT API (no WiFi.h leak)
 │   ├── macro_runner.h          # Pure C++17 non-blocking multi-device macro scheduler
 │   ├── power_policy.h          # Pure C++17 display/radio power presets, timers & label formatters
 │   ├── screenshot_utils.h      # Pure C++17 CRC32, CPA: serial command parser & Improv SerialMux
 │   ├── ui.h                    # UI declarations and SettingsItem enum
+│   ├── voice_stt_utils.h       # Pure C++17 streaming WAV header, multipart & STT response parser
 │   ├── web_api_utils.h         # Pure C++17 config validation, REST JSON & send queue
+│   ├── webhook_utils.h         # Pure C++17 HTTP URL/request/chunked/Now Playing parser
 │   ├── wifi_manager.h          # Isolated custom Wi-Fi manager API (no WiFi/WebServer leak)
 │   └── wifi_portal_html.h      # Catppuccin Mocha PROGMEM HTML/CSS/JS portal templates
 ├── scripts/
@@ -48,7 +51,8 @@ cpa-remote/
 │   ├── ble_remote.cpp          # NimBLE HID Keyboard implementation (isolated headers)
 │   ├── config_loader.cpp       # SD/LittleFS JSON + Flipper .ir parser & defaults
 │   ├── ir_learner.cpp          # IRrecv capture implementation (isolated headers)
-│   ├── main.cpp                # Setup, loop, state machine, keyboard, IR, macro & BLE dispatch
+│   ├── lan_http.cpp            # Async FreeRTOS HTTP webhooks, Now Playing & chunked STT stream
+│   ├── main.cpp                # Setup, loop, state machine, keyboard, IR, macro, voice & BLE dispatch
 │   ├── ui.cpp                  # 240x135 M5Canvas sprite renderer
 │   └── wifi_manager.cpp        # Captive portal, STA dashboard, OTA /update, Improv serial
 ├── test/
@@ -57,7 +61,9 @@ cpa-remote/
 │   ├── test_macro_runner/      # PlatformIO native Unity tests for macro_runner
 │   ├── test_power_policy/      # PlatformIO native Unity tests for power_policy
 │   ├── test_screenshot_utils/  # PlatformIO native Unity tests for screenshot_utils
-│   └── test_web_api/           # PlatformIO native Unity tests for web_api_utils
+│   ├── test_voice_stt/         # PlatformIO native Unity tests for voice_stt_utils
+│   ├── test_web_api/           # PlatformIO native Unity tests for web_api_utils
+│   └── test_webhook/           # PlatformIO native Unity tests for webhook_utils
 ├── tests/
 │   ├── test_capture_screenshots.py # pytest suite for scripts/capture_screenshots.py
 │   └── test_ir_to_json.py      # pytest suite for scripts/ir_to_json.py

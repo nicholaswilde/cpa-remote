@@ -18,6 +18,8 @@ struct AppPrefs {
   uint8_t irRxPin = IR_RX_DEFAULT_PIN;
   bool imuWakeEnabled = false;
   bool flipMuteEnabled = false;
+  bool voiceSttEnabled = false;
+  std::string sttUrl;
 };
 
 AppPrefs loadAppPrefs();
@@ -32,3 +34,5 @@ uint8_t sanitizeIrRxPin(uint8_t pin);
 void saveIrRxPin(uint8_t pin);
 void saveImuWakeEnabled(bool enabled);
 void saveFlipMuteEnabled(bool enabled);
+void saveVoiceSttEnabled(bool enabled);
+void saveSttUrl(const std::string& url);

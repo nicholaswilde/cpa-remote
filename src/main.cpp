@@ -15,11 +15,14 @@
 #include "ir_learner.h"
 #include "ir_types.h"
 #include "key_edge_tracker.h"
+#include "lan_http.h"
 #include "macro_runner.h"
 #include "power_policy.h"
 #include "screenshot_utils.h"
 #include "ui.h"
+#include "voice_stt_utils.h"
 #include "web_api_utils.h"
+#include "webhook_utils.h"
 #include "wifi_manager.h"
 
 namespace {
@@ -39,6 +42,29 @@ constexpr size_t WIFI_SSID_MAX_LEN = 32;
 constexpr size_t WIFI_PASS_MAX_LEN = 64;
 constexpr uint32_t API_SEND_MIN_GAP_MS = 40;
 constexpr uint32_t RELOAD_FEEDBACK_MS = 2000;
+constexpr uint32_t NOW_PLAYING_INITIAL_DELAY_MS = 1000;
+constexpr uint32_t NOW_PLAYING_POLL_INTERVAL_MS = 15000;
+constexpr uint32_t BLE_TRANSIENT_STATUS_MS = 2500;
+constexpr uint32_t VOICE_UI_REFRESH_MS = 120;
+
+enum class BleTextOrigin {
+  NONE,
+  API,
+  MACRO,
+  VOICE,
+};
+
+enum class VoicePttState {
+  IDLE,
+  RECORDING,
+  TRANSCRIBING,
+};
+
+enum class VoiceTrigger {
+  NONE,
+  KEY_V,
+  BTN_A,
+};
 
 struct KeyRepeatState {
   bool active = false;
@@ -111,11 +137,51 @@ BleHoldState bleHold;
 KeyEdgeTracker keyEdgeTracker;
 MacroRunner macroRunner;
 BleTextTyper bleTextTyper;
-bool bleTextFromMacro = false;
+BleTextOrigin bleTextOrigin = BleTextOrigin::NONE;
 uint32_t pendingMacroTextDelayMs = 0;
+uint32_t pendingMacroWebhookDelayMs = 0;
+std::string nowPlayingText;
+uint32_t lastNowPlayingPollMs = 0;
+uint32_t lastBleStatusChangeMs = 0;
+LanSttStream lanSttStream;
+int16_t voicePcmBuf[2][VOICE_CHUNK_SAMPLES];
+size_t voiceReadIdx = 0;
+size_t voiceQueuedCount = 0;
+VoicePttState voiceState = VoicePttState::IDLE;
+VoiceTrigger voiceTrigger = VoiceTrigger::NONE;
+uint32_t voiceStartMs = 0;
+uint32_t voiceLastUiMs = 0;
+uint8_t voiceLevelPct = 0;
+bool voiceMicActive = false;
 bool imuAvailable = false;
 uint32_t lastImuPollMs = 0;
 ImuGestureDetector imuGesture;
+
+std::string effectiveSttUrl() {
+  return !appConfig.sttUrl.empty() ? appConfig.sttUrl : appPrefs.sttUrl;
+}
+
+const char* sttSourceLabel() {
+  if (!appConfig.sttUrl.empty()) {
+    return "JSON";
+  }
+  if (!appPrefs.sttUrl.empty()) {
+    return "Saved";
+  }
+  return "None";
+}
+
+void restoreSpeakerAfterMic() {
+  if (voiceMicActive) {
+    M5Cardputer.Mic.end();
+    voiceMicActive = false;
+    M5Cardputer.Speaker.begin();
+    M5Cardputer.Speaker.setVolume(AUDIO_VOLUME);
+  }
+}
+
+void abortVoicePtt(const char* msg = nullptr, bool playErr = false);
+bool isVoiceTriggerHeld(VoiceTrigger trigger);
 
 void releaseBleHold() {
   if (bleHold.active) {
@@ -129,9 +195,10 @@ void abortActiveMacro() {
     bleReleaseHeldKey();
   }
   macroRunner.abort();
-  if (bleTextFromMacro) {
+  pendingMacroWebhookDelayMs = 0;
+  if (bleTextOrigin == BleTextOrigin::MACRO) {
     bleTextTyper.abort();
-    bleTextFromMacro = false;
+    bleTextOrigin = BleTextOrigin::NONE;
     pendingMacroTextDelayMs = 0;
   }
 }
@@ -259,13 +326,19 @@ void renderCurrentScreen() {
     char reloadBuf[24];
     formatConfigReloadLabel(reloadBuf, sizeof(reloadBuf));
     uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, appPrefs,
-                   bleIsConnected(), reloadBuf, imuAvailable);
+                   bleIsConnected(), reloadBuf, imuAvailable, sttSourceLabel());
   } else if (currentScreen == ScreenState::LAUNCHER) {
     uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
                    configSourceLabel(appConfig.source), wifiState);
   } else if (appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
+    BleVoiceOverlay voiceOverlay;
+    voiceOverlay.recording = (voiceState == VoicePttState::RECORDING);
+    voiceOverlay.transcribing = (voiceState == VoicePttState::TRANSCRIBING);
+    voiceOverlay.levelPct = voiceLevelPct;
     uiDrawBleRemote(appConfig.devices[selectedDevice], bleIsConnected(), bleTypeMode, statusText,
-                    batteryPct, wifiState);
+                    batteryPct, wifiState, nowPlayingText.c_str(),
+                    voiceState == VoicePttState::IDLE ? nullptr : &voiceOverlay,
+                    appPrefs.voiceSttEnabled);
   } else {
     uiDrawRemote(appConfig.devices[selectedDevice], statusText, batteryPct, remotePage, wifiState);
   }
@@ -273,6 +346,148 @@ void renderCurrentScreen() {
 
 void setStatus(const char* prefix, const char* label) {
   snprintf(statusText, sizeof(statusText), "%s%s", prefix, label);
+  lastBleStatusChangeMs = millis();
+}
+
+void fireWebhookAction(const WebhookAction& action, const std::string& label, bool fromMacro,
+                       bool fromApi) {
+  if (wifiManager.getState() != WifiState::CONNECTED) {
+    formatWebhookStatus(-1, label, "Wi-Fi Off", statusText, sizeof(statusText));
+    playErrorTone();
+    if (fromMacro && macroRunner.isActive()) {
+      macroRunner.delayNextStepFrom(millis(), pendingMacroWebhookDelayMs);
+      pendingMacroWebhookDelayMs = 0;
+    }
+    return;
+  }
+
+  wifiManager.touchActivity();
+  std::string err;
+  if (!lanHttpStartWebhook(action, label, fromMacro, fromApi, &err)) {
+    formatWebhookStatus(-1, label, err.empty() ? "Err" : err.c_str(), statusText,
+                        sizeof(statusText));
+    playErrorTone();
+    if (fromMacro && macroRunner.isActive()) {
+      macroRunner.delayNextStepFrom(millis(), pendingMacroWebhookDelayMs);
+      pendingMacroWebhookDelayMs = 0;
+    }
+    return;
+  }
+
+  setStatus("Sending: ", label.c_str());
+}
+
+void abortVoicePtt(const char* msg, bool playErr) {
+  lanSttStream.abort();
+  restoreSpeakerAfterMic();
+  voiceState = VoicePttState::IDLE;
+  voiceTrigger = VoiceTrigger::NONE;
+  voiceReadIdx = 0;
+  voiceQueuedCount = 0;
+  voiceLevelPct = 0;
+  if (msg != nullptr && msg[0] != '\0') {
+    snprintf(statusText, sizeof(statusText), "%s", msg);
+    lastBleStatusChangeMs = millis();
+  }
+  if (playErr) {
+    playErrorTone();
+  }
+}
+
+bool isVoiceTriggerHeld(VoiceTrigger trigger) {
+  if (trigger == VoiceTrigger::BTN_A) {
+    return M5Cardputer.BtnA.isPressed();
+  }
+  if (trigger == VoiceTrigger::KEY_V) {
+    return M5Cardputer.Keyboard.isPressed() &&
+           isKeyStillPressed(M5Cardputer.Keyboard.keysState(), 'v');
+  }
+  return false;
+}
+
+void startVoicePtt(VoiceTrigger trigger) {
+  if (!appPrefs.voiceSttEnabled || voiceState != VoicePttState::IDLE || macroRunner.isActive() ||
+      bleTextTyper.isActive()) {
+    return;
+  }
+  if (!appPrefs.bleEnabled || !bleIsConnected()) {
+    snprintf(statusText, sizeof(statusText), "Voice: BLE Disc");
+    lastBleStatusChangeMs = millis();
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+  if (wifiManager.getState() != WifiState::CONNECTED) {
+    snprintf(statusText, sizeof(statusText), "Voice: Wi-Fi Off");
+    lastBleStatusChangeMs = millis();
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+  const std::string sttUrl = effectiveSttUrl();
+  if (sttUrl.empty()) {
+    snprintf(statusText, sizeof(statusText), "Voice: No STT URL");
+    lastBleStatusChangeMs = millis();
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+  if (!M5Cardputer.Mic.isEnabled()) {
+    snprintf(statusText, sizeof(statusText), "Voice: No Mic");
+    lastBleStatusChangeMs = millis();
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+
+  wifiManager.touchActivity();
+  lastActivityMs = millis();
+  snprintf(statusText, sizeof(statusText), "Voice: Conn...");
+  renderCurrentScreen();
+
+  std::string err;
+  if (!lanSttStream.begin(sttUrl, appConfig.sttAuth, appConfig.sttModel, &err)) {
+    char errBuf[40];
+    snprintf(errBuf, sizeof(errBuf), "Voice: %.28s", err.empty() ? "Conn Err" : err.c_str());
+    abortVoicePtt(errBuf, true);
+    renderCurrentScreen();
+    return;
+  }
+
+  // ES8311 codec is half-duplex: stop Speaker before starting Mic.
+  M5Cardputer.Speaker.stop();
+  M5Cardputer.Speaker.end();
+  if (!M5Cardputer.Mic.begin()) {
+    M5Cardputer.Speaker.begin();
+    M5Cardputer.Speaker.setVolume(AUDIO_VOLUME);
+    abortVoicePtt("Voice: Mic Err", true);
+    renderCurrentScreen();
+    return;
+  }
+  voiceMicActive = true;
+  voiceReadIdx = 0;
+  voiceQueuedCount = 0;
+  voiceLevelPct = 0;
+
+  if (M5Cardputer.Mic.record(voicePcmBuf[0], VOICE_CHUNK_SAMPLES, VOICE_SAMPLE_RATE_HZ, false)) {
+    voiceQueuedCount = 1;
+    if (M5Cardputer.Mic.record(voicePcmBuf[1], VOICE_CHUNK_SAMPLES, VOICE_SAMPLE_RATE_HZ, false)) {
+      voiceQueuedCount = 2;
+    }
+  }
+  if (voiceQueuedCount == 0) {
+    abortVoicePtt("Voice: Rec Err", true);
+    renderCurrentScreen();
+    return;
+  }
+
+  const uint32_t now = millis();
+  voiceState = VoicePttState::RECORDING;
+  voiceTrigger = trigger;
+  voiceStartMs = now;
+  voiceLastUiMs = now;
+  snprintf(statusText, sizeof(statusText), "REC 0.0s");
+  renderCurrentScreen();
 }
 
 bool transmitCommand(const IrCommand& cmd, bool useNecRepeat = false,
@@ -431,6 +646,11 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
     renderCurrentScreen();
     return false;
   }
+  if (cmd->isWebhook()) {
+    fireWebhookAction(cmd->webhook, cmd->label, false, false);
+    renderCurrentScreen();
+    return false;
+  }
   const bool sent = transmitCommand(*cmd, useNecRepeat, "Sent: ");
   if (!isRepeat || !sent) {
     renderCurrentScreen();
@@ -442,6 +662,12 @@ void openSelectedRemote(bool persistToNvs) {
   keyRepeat.reset();
   releaseBleHold();
   abortActiveMacro();
+  if (voiceState != VoicePttState::IDLE) {
+    abortVoicePtt(nullptr, false);
+  }
+  nowPlayingText.clear();
+  lastNowPlayingPollMs = millis() - NOW_PLAYING_POLL_INTERVAL_MS + NOW_PLAYING_INITIAL_DELAY_MS;
+  lastBleStatusChangeMs = millis();
   currentScreen = ScreenState::REMOTE;
   remotePage = 0;
   if (persistToNvs) {
@@ -483,6 +709,9 @@ bool reloadAppConfig() {
   keyRepeat.reset();
   releaseBleHold();
   abortActiveMacro();
+  if (voiceState != VoicePttState::IDLE) {
+    abortVoicePtt(nullptr, false);
+  }
   appConfig = loadDeviceConfig();
   appendSettingsCard(appConfig);
   wifiManager.setConfigSource(configSourceLabel(appConfig.source));
@@ -543,10 +772,18 @@ void executeMacroStep(const MacroStep& step, size_t stepNum, size_t totalSteps, 
       return;
     }
     bleTextTyper.start(step.text, step.clearBeforeType, step.submitAfterType, millis());
-    bleTextFromMacro = true;
+    bleTextOrigin = BleTextOrigin::MACRO;
     pendingMacroTextDelayMs = step.delayMs;
     snprintf(statusText, sizeof(statusText), "%sTyping...", prefix);
     playClickTone();
+    renderCurrentScreen();
+    return;
+  }
+
+  if (step.hasWebhookAction()) {
+    pendingMacroWebhookDelayMs = step.delayMs;
+    const std::string whLabel = step.label.empty() ? std::string("Webhook") : step.label;
+    fireWebhookAction(step.webhook, whLabel, true, false);
     renderCurrentScreen();
     return;
   }
@@ -629,10 +866,12 @@ void executeApiSendRequest(const RemoteSendRequest& req) {
     macroRunner.start(req.label, req.deviceName, req.irCommand.macroSteps, millis());
     setStatus("API Macro: ", req.label.c_str());
     playClickTone();
+  } else if (req.transport == ApiCommandTransport::WEBHOOK) {
+    fireWebhookAction(req.irCommand.webhook, req.label, false, true);
   } else if (req.transport == ApiCommandTransport::BLE_TYPE_TEXT) {
     if (appPrefs.bleEnabled && bleIsConnected()) {
       bleTextTyper.start(req.text, req.clearBeforeType, req.submitAfterType, millis());
-      bleTextFromMacro = false;
+      bleTextOrigin = BleTextOrigin::API;
       snprintf(statusText, sizeof(statusText), "API: Typing...");
       playClickTone();
     } else {
@@ -926,12 +1165,15 @@ void handleKey(char key, bool fnHeld) {
           appPrefs.bleEnabled = !appPrefs.bleEnabled;
           saveBleEnabled(appPrefs.bleEnabled);
           if (!appPrefs.bleEnabled) {
+            if (voiceState != VoicePttState::IDLE) {
+              abortVoicePtt(nullptr, false);
+            }
             if (macroRunner.isHolding()) {
               bleReleaseHeldKey();
             }
             if (bleTextTyper.isActive()) {
               bleTextTyper.abort();
-              bleTextFromMacro = false;
+              bleTextOrigin = BleTextOrigin::NONE;
             }
             bleDisable();
             lastBleConnected = false;
@@ -993,6 +1235,14 @@ void handleKey(char key, bool fnHeld) {
           saveIrRxPin(appPrefs.irRxPin);
           handled = true;
           break;
+        case SettingsItem::VOICE_STT:
+          appPrefs.voiceSttEnabled = !appPrefs.voiceSttEnabled;
+          saveVoiceSttEnabled(appPrefs.voiceSttEnabled);
+          if (!appPrefs.voiceSttEnabled && voiceState != VoicePttState::IDLE) {
+            abortVoicePtt(nullptr, false);
+          }
+          handled = true;
+          break;
         case SettingsItem::RELOAD_CONFIG:
           if (isConfirm) {
             reloadAppConfig();
@@ -1046,6 +1296,13 @@ void handleKey(char key, bool fnHeld) {
   }
 
   // Remote screen
+  if (voiceState != VoicePttState::IDLE) {
+    if (key == '`' || key == 0x1B) {
+      abortVoicePtt("Voice aborted", true);
+      renderCurrentScreen();
+    }
+    return;
+  }
   if (macroRunner.isActive()) {
     if (key == '`' || key == 0x1B) {
       const std::string abortedLabel = macroRunner.label();
@@ -1059,7 +1316,7 @@ void handleKey(char key, bool fnHeld) {
   if (bleTextTyper.isActive()) {
     if (key == '`' || key == 0x1B) {
       bleTextTyper.abort();
-      bleTextFromMacro = false;
+      bleTextOrigin = BleTextOrigin::NONE;
       snprintf(statusText, sizeof(statusText), "Typing aborted");
       playErrorTone();
       renderCurrentScreen();
@@ -1079,6 +1336,11 @@ void handleKey(char key, bool fnHeld) {
   }
 
   const Device& device = appConfig.devices[selectedDevice];
+  if (device.mode == DeviceMode::BLE_KEYBOARD && !bleTypeMode && appPrefs.voiceSttEnabled &&
+      (key == 'v' || key == 'V')) {
+    startVoicePtt(VoiceTrigger::KEY_V);
+    return;
+  }
   const bool isBleType = device.mode == DeviceMode::BLE_KEYBOARD && bleTypeMode;
   const bool sent = dispatchRemoteKey(key, fnHeld, false, false);
   if (sent && isRepeatableKey(key, fnHeld, isBleType)) {
@@ -1294,6 +1556,32 @@ void setup() {
   wifiHooks.isBleEnabled = []() -> bool { return appPrefs.bleEnabled; };
   wifiHooks.isBleConnected = []() -> bool { return bleIsConnected(); };
   wifiHooks.reloadConfig = []() -> bool { return reloadAppConfig(); };
+  wifiHooks.getSttUrl = []() -> std::string { return effectiveSttUrl(); };
+  wifiHooks.setSttUrl = [](const std::string& rawUrl, std::string* errOut) -> bool {
+    const std::string trimmed = webhook_detail::trimAscii(rawUrl);
+    if (trimmed.empty()) {
+      appPrefs.sttUrl.clear();
+      appConfig.sttUrl.clear();
+      saveSttUrl("");
+      pendingUiRefresh = true;
+      return true;
+    }
+    if (trimmed.size() > MAX_STT_URL_LEN) {
+      if (errOut != nullptr) {
+        *errOut = "STT URL too long";
+      }
+      return false;
+    }
+    if (!parseHttpUrl(trimmed, nullptr, errOut)) {
+      return false;
+    }
+    appPrefs.sttUrl = trimmed;
+    appConfig.sttUrl.clear();
+    saveSttUrl(trimmed);
+    pendingUiRefresh = true;
+    return true;
+  };
+  wifiHooks.isSttEnabled = []() -> bool { return appPrefs.voiceSttEnabled; };
   wifiManager.setAppHooks(wifiHooks);
   wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
   wifiManager.begin(configSourceLabel(appConfig.source));
@@ -1332,16 +1620,153 @@ void loop() {
   }
   RemoteSendRequest apiReq;
   if (now - lastApiSendMs >= API_SEND_MIN_GAP_MS && !macroRunner.isActive() &&
-      !bleTextTyper.isActive() && wifiManager.popQueuedCommand(&apiReq)) {
+      !bleTextTyper.isActive() && voiceState == VoicePttState::IDLE &&
+      wifiManager.popQueuedCommand(&apiReq)) {
     lastApiSendMs = now;
     executeApiSendRequest(apiReq);
+  }
+  LanHttpResult httpRes;
+  if (lanHttpPopResult(&httpRes)) {
+    if (httpRes.kind == LanHttpKind::WEBHOOK) {
+      formatWebhookStatus(httpRes.httpCode, httpRes.label,
+                          httpRes.error.empty() ? nullptr : httpRes.error.c_str(), statusText,
+                          sizeof(statusText));
+      lastBleStatusChangeMs = now;
+      if (httpRes.ok) {
+        playClickTone();
+      } else {
+        playErrorTone();
+      }
+      if (httpRes.fromMacro && macroRunner.isActive()) {
+        macroRunner.delayNextStepFrom(now, pendingMacroWebhookDelayMs);
+        pendingMacroWebhookDelayMs = 0;
+      }
+      renderCurrentScreen();
+    } else if (httpRes.kind == LanHttpKind::NOW_PLAYING) {
+      std::string parsedNp;
+      const std::string prevNp = nowPlayingText;
+      if (httpRes.ok && parseNowPlayingJson(httpRes.body, &parsedNp)) {
+        nowPlayingText = std::move(parsedNp);
+      } else {
+        nowPlayingText.clear();
+      }
+      if (nowPlayingText != prevNp && currentScreen == ScreenState::REMOTE &&
+          !appConfig.devices.empty() &&
+          appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD &&
+          voiceState == VoicePttState::IDLE) {
+        renderCurrentScreen();
+      }
+    }
+  }
+  if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty() &&
+      appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD &&
+      appPrefs.voiceSttEnabled && voiceState == VoicePttState::IDLE &&
+      M5Cardputer.BtnA.wasPressed()) {
+    lastActivityMs = now;
+    if (displayPowerState != DisplayPowerState::ACTIVE) {
+      applyDisplayPower(DisplayPowerState::ACTIVE);
+    }
+    startVoicePtt(VoiceTrigger::BTN_A);
+  }
+  if (voiceState == VoicePttState::RECORDING) {
+    lastActivityMs = now;
+    wifiManager.touchActivity();
+    const bool stopRequested = !isVoiceTriggerHeld(voiceTrigger) ||
+                               hasElapsedMs(now, voiceStartMs, VOICE_MAX_DURATION_MS);
+    while (voiceQueuedCount > 0 && M5Cardputer.Mic.isRecording() < voiceQueuedCount) {
+      const int16_t* doneBuf = voicePcmBuf[voiceReadIdx];
+      voiceLevelPct = computePcmLevelPct(doneBuf, VOICE_CHUNK_SAMPLES);
+      if (!lanSttStream.writePcmChunk(doneBuf, VOICE_CHUNK_SAMPLES)) {
+        abortVoicePtt("Voice: Write Err", true);
+        renderCurrentScreen();
+        break;
+      }
+      voiceReadIdx ^= 1U;
+      --voiceQueuedCount;
+    }
+    if (voiceState == VoicePttState::RECORDING) {
+      if (stopRequested) {
+        const uint32_t drainStart = millis();
+        while (voiceQueuedCount > 0 && !hasElapsedMs(millis(), drainStart, 80)) {
+          if (M5Cardputer.Mic.isRecording() < voiceQueuedCount) {
+            const int16_t* doneBuf = voicePcmBuf[voiceReadIdx];
+            lanSttStream.writePcmChunk(doneBuf, VOICE_CHUNK_SAMPLES);
+            voiceReadIdx ^= 1U;
+            --voiceQueuedCount;
+          } else {
+            delay(2);
+          }
+        }
+        restoreSpeakerAfterMic();
+        const uint32_t recordedMs = millis() - voiceStartMs;
+        if (recordedMs < VOICE_MIN_DURATION_MS) {
+          abortVoicePtt("Voice: Too short", true);
+          renderCurrentScreen();
+        } else if (!lanSttStream.finishUpload(millis())) {
+          abortVoicePtt("Voice: Send Err", true);
+          renderCurrentScreen();
+        } else {
+          voiceState = VoicePttState::TRANSCRIBING;
+          voiceTrigger = VoiceTrigger::NONE;
+          voiceLevelPct = 0;
+          snprintf(statusText, sizeof(statusText), "Transcribing...");
+          renderCurrentScreen();
+        }
+      } else {
+        while (voiceQueuedCount < 2) {
+          const size_t qIdx = (voiceReadIdx + voiceQueuedCount) & 1U;
+          if (M5Cardputer.Mic.record(voicePcmBuf[qIdx], VOICE_CHUNK_SAMPLES, VOICE_SAMPLE_RATE_HZ,
+                                     false)) {
+            ++voiceQueuedCount;
+          } else {
+            break;
+          }
+        }
+        if (hasElapsedMs(now, voiceLastUiMs, VOICE_UI_REFRESH_MS)) {
+          voiceLastUiMs = now;
+          const uint32_t elapsed = now - voiceStartMs;
+          snprintf(statusText, sizeof(statusText), "REC %u.%us",
+                   static_cast<unsigned>(elapsed / 1000U),
+                   static_cast<unsigned>((elapsed % 1000U) / 100U));
+          renderCurrentScreen();
+        }
+      }
+    }
+  } else if (voiceState == VoicePttState::TRANSCRIBING) {
+    lastActivityMs = now;
+    wifiManager.touchActivity();
+    std::string transcript;
+    std::string err;
+    const SttPollStatus st = lanSttStream.pollResponse(now, &transcript, &err);
+    if (st == SttPollStatus::DONE) {
+      voiceState = VoicePttState::IDLE;
+      voiceTrigger = VoiceTrigger::NONE;
+      if (!appPrefs.bleEnabled || !bleIsConnected()) {
+        snprintf(statusText, sizeof(statusText), "Voice: BLE Disc");
+        lastBleStatusChangeMs = now;
+        playErrorTone();
+      } else {
+        bleTextTyper.start(transcript, false, appConfig.sttSubmit, now);
+        bleTextOrigin = BleTextOrigin::VOICE;
+        snprintf(statusText, sizeof(statusText), "Voice: %.28s", transcript.c_str());
+        lastBleStatusChangeMs = now;
+        playClickTone();
+      }
+      renderCurrentScreen();
+    } else if (st == SttPollStatus::ERROR) {
+      char errBuf[40];
+      snprintf(errBuf, sizeof(errBuf), "Voice: %.28s", err.empty() ? "Err" : err.c_str());
+      abortVoicePtt(errBuf, true);
+      renderCurrentScreen();
+    }
   }
   if (bleTextTyper.isActive()) {
     lastActivityMs = now;
     if (!appPrefs.bleEnabled || !bleIsConnected()) {
       bleTextTyper.abort();
-      bleTextFromMacro = false;
+      bleTextOrigin = BleTextOrigin::NONE;
       snprintf(statusText, sizeof(statusText), "BLE Type: Disc");
+      lastBleStatusChangeMs = now;
       playErrorTone();
       renderCurrentScreen();
     } else {
@@ -1354,18 +1779,27 @@ void loop() {
       } else if (action == BleTextTickAction::SUBMIT_ENTER) {
         bleSendTypeKey('\n', false, nullptr, 0);
       } else if (action == BleTextTickAction::COMPLETED) {
-        if (bleTextFromMacro) {
-          bleTextFromMacro = false;
+        if (bleTextOrigin == BleTextOrigin::MACRO) {
+          bleTextOrigin = BleTextOrigin::NONE;
           macroRunner.delayNextStepFrom(now, pendingMacroTextDelayMs);
           pendingMacroTextDelayMs = 0;
+        } else if (bleTextOrigin == BleTextOrigin::VOICE) {
+          bleTextOrigin = BleTextOrigin::NONE;
+          snprintf(statusText, sizeof(statusText), "Voice: Typed");
+          lastBleStatusChangeMs = now;
+          renderCurrentScreen();
         } else {
+          bleTextOrigin = BleTextOrigin::NONE;
           snprintf(statusText, sizeof(statusText), "API: Typed");
+          lastBleStatusChangeMs = now;
           renderCurrentScreen();
         }
       }
     }
   }
-  if (macroRunner.isActive() && !bleTextTyper.isActive()) {
+  const bool waitingMacroWebhook =
+      lanHttpIsBusy() && lanHttpActiveKind() == LanHttpKind::WEBHOOK;
+  if (macroRunner.isActive() && !bleTextTyper.isActive() && !waitingMacroWebhook) {
     lastActivityMs = now;
     MacroStep step;
     size_t stepNum = 0;
@@ -1468,11 +1902,29 @@ void loop() {
         }
         if (bleTextTyper.isActive()) {
           bleTextTyper.abort();
-          bleTextFromMacro = false;
+          bleTextOrigin = BleTextOrigin::NONE;
+        }
+        if (voiceState != VoicePttState::IDLE) {
+          abortVoicePtt("Voice: BLE Disc", true);
         }
         setPairPrompt();
       }
       renderCurrentScreen();
+    }
+    if (connected && !nowPlayingText.empty() && voiceState == VoicePttState::IDLE &&
+        !bleTextTyper.isActive() && strcmp(statusText, "BLE Connected") != 0 &&
+        hasElapsedMs(now, lastBleStatusChangeMs, BLE_TRANSIENT_STATUS_MS)) {
+      snprintf(statusText, sizeof(statusText), "BLE Connected");
+      renderCurrentScreen();
+    }
+    const std::string& npUrl = appConfig.devices[selectedDevice].nowPlayingUrl;
+    if (displayPowerState == DisplayPowerState::ACTIVE &&
+        currentWifiState == WifiState::CONNECTED && !npUrl.empty() &&
+        voiceState == VoicePttState::IDLE && !lanHttpIsBusy() && !macroRunner.isActive() &&
+        !bleTextTyper.isActive() &&
+        hasElapsedMs(now, lastNowPlayingPollMs, NOW_PLAYING_POLL_INTERVAL_MS)) {
+      lastNowPlayingPollMs = now;
+      lanHttpStartNowPlaying(npUrl);
     }
   }
 
@@ -1496,7 +1948,7 @@ void loop() {
       }
       if (displayPowerState == DisplayPowerState::OFF) {
         applyDisplayPower(DisplayPowerState::ACTIVE);
-        delay(wifiManager.isActiveServer() ? 2 : 10);
+        delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
         return;
       }
       if (displayPowerState == DisplayPowerState::DIMMED) {
@@ -1519,7 +1971,7 @@ void loop() {
           if (delta.tabPressed && wifiManual.step == WifiManualStep::WAIT_PASSWORD) {
             wifiManual.maskPassword = !wifiManual.maskPassword;
             renderCurrentScreen();
-            delay(wifiManager.isActiveServer() ? 2 : 10);
+            delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
             return;
           }
           if (status.fn && delta.delPressed &&
@@ -1529,7 +1981,7 @@ void loop() {
             wifiManual.cursorVisible = true;
             lastCursorBlinkMs = millis();
             renderCurrentScreen();
-            delay(wifiManager.isActiveServer() ? 2 : 10);
+            delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
             return;
           }
         }
@@ -1542,7 +1994,7 @@ void loop() {
               appPrefs.irRxPin = irLearnView.rxPin;
               saveIrRxPin(appPrefs.irRxPin);
               renderCurrentScreen();
-              delay(wifiManager.isActiveServer() ? 2 : 10);
+              delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
               return;
             }
             if (irLearnView.step == IrLearnStep::NAME_BUTTON) {
@@ -1552,7 +2004,7 @@ void loop() {
               } else {
                 playErrorTone();
               }
-              delay(wifiManager.isActiveServer() ? 2 : 10);
+              delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
               return;
             }
           }
@@ -1563,7 +2015,7 @@ void loop() {
             irLearnView.cursorVisible = true;
             lastCursorBlinkMs = millis();
             renderCurrentScreen();
-            delay(wifiManager.isActiveServer() ? 2 : 10);
+            delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
             return;
           }
         }
@@ -1766,5 +2218,5 @@ void loop() {
   applyDisplayPower(evaluateDisplayPower(now, lastActivityMs, appPrefs.dimTimeoutSec,
                                          appPrefs.offTimeoutSec));
 
-  delay(wifiManager.isActiveServer() ? 2 : 10);
+  delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
 }

@@ -18,6 +18,8 @@ AppPrefs loadAppPrefs() {
     out.irRxPin = sanitizeIrRxPin(prefs.getUChar("ir_rx", IR_RX_DEFAULT_PIN));
     out.imuWakeEnabled = prefs.getBool("imu_wk", false);
     out.flipMuteEnabled = prefs.getBool("imu_fm", false);
+    out.voiceSttEnabled = prefs.getBool("stt_en", false);
+    out.sttUrl = prefs.getString("stt_url", "").c_str();
     prefs.end();
   }
   return out;
@@ -103,6 +105,26 @@ void saveFlipMuteEnabled(bool enabled) {
   Preferences prefs;
   if (prefs.begin(APP_NVS_NAMESPACE, false)) {
     prefs.putBool("imu_fm", enabled);
+    prefs.end();
+  }
+}
+
+void saveVoiceSttEnabled(bool enabled) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putBool("stt_en", enabled);
+    prefs.end();
+  }
+}
+
+void saveSttUrl(const std::string& url) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    if (url.empty()) {
+      prefs.remove("stt_url");
+    } else {
+      prefs.putString("stt_url", url.c_str());
+    }
     prefs.end();
   }
 }

@@ -581,6 +581,47 @@ void test_wave7_devices_json_includes_ble_slot_and_name() {
   TEST_ASSERT_TRUE(sawBedroomSlot);
 }
 
+void test_wave8_webhook_devices_json_and_resolve() {
+  Device apps;
+  apps.name = "Apps";
+  apps.subtitle = "Webhooks";
+  apps.mode = DeviceMode::WEBHOOK;
+  IrCommand plex;
+  plex.key = '1';
+  plex.label = "Plex";
+  plex.webhook.url = "http://192.168.1.50:8123/api/webhook/secret-token";
+  plex.webhook.method = "POST";
+  plex.webhook.body = "{\"secret\":\"abc\"}";
+  plex.webhook.headers.push_back({"Authorization", "Bearer top-secret"});
+  apps.commands.push_back(plex);
+
+  std::vector<Device> devices = {apps};
+  JsonDocument doc;
+  populateDevicesJson(doc, devices, ConfigSource::LITTLEFS, false, false);
+
+  std::string serialized;
+  serializeJson(doc, serialized);
+  // Secrets, headers, bodies, and raw URLs must not leak into /api/devices
+  TEST_ASSERT_NULL(strstr(serialized.c_str(), "top-secret"));
+  TEST_ASSERT_NULL(strstr(serialized.c_str(), "secret-token"));
+  TEST_ASSERT_NULL(strstr(serialized.c_str(), "Authorization"));
+
+  JsonObjectConst dev = doc["devices"][0];
+  TEST_ASSERT_EQUAL_STRING("webhook", dev["mode"].as<const char*>());
+  JsonObjectConst cmd = dev["commands"][0];
+  TEST_ASSERT_EQUAL_STRING("webhook", cmd["transport"].as<const char*>());
+  TEST_ASSERT_EQUAL_STRING("POST", cmd["method"].as<const char*>());
+  TEST_ASSERT_TRUE(cmd["has_signal"].as<bool>());
+
+  RemoteSendRequest req;
+  std::string err;
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::OK,
+                    resolveRemoteApiCommand(devices, false, false, "Apps", "1", "", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::WEBHOOK, req.transport);
+  TEST_ASSERT_EQUAL_STRING("Plex", req.label.c_str());
+  TEST_ASSERT_TRUE(req.irCommand.isWebhook());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -599,5 +640,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave6_ble_type_validation_and_resolve);
   RUN_TEST(test_wave6_ble_text_typer_state_machine);
   RUN_TEST(test_wave7_devices_json_includes_ble_slot_and_name);
+  RUN_TEST(test_wave8_webhook_devices_json_and_resolve);
   return UNITY_END();
 }

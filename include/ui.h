@@ -26,6 +26,7 @@ enum class SettingsItem : size_t {
   SOUND,
   IR_LEARN,
   IR_RX_PIN,
+  VOICE_STT,
   RELOAD_CONFIG,
   COUNT,
 };
@@ -70,6 +71,12 @@ struct IrLearnView {
   bool cursorVisible = true;
 };
 
+struct BleVoiceOverlay {
+  bool recording = false;
+  bool transcribing = false;
+  uint8_t levelPct = 0;
+};
+
 void uiInit();
 void uiReadRowRGB(int16_t y, uint8_t* rgbBuf);
 void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int batteryPct,
@@ -77,10 +84,13 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
 void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, size_t page = 0,
                   WifiState wifiState = WifiState::IDLE);
 void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const char* statusText,
-                     int batteryPct, WifiState wifiState = WifiState::IDLE);
+                     int batteryPct, WifiState wifiState = WifiState::IDLE,
+                     const char* nowPlayingText = nullptr,
+                     const BleVoiceOverlay* voice = nullptr, bool voiceEnabled = false);
 void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct);
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected,
-                    const char* configReloadLabel = "", bool imuAvailable = true);
+                    const char* configReloadLabel = "", bool imuAvailable = true,
+                    const char* sttSourceLabel = "None");
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);
 void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct);

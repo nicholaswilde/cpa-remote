@@ -18,7 +18,9 @@
 
 #include "config.h"
 #include "power_policy.h"
+#include "voice_stt_utils.h"
 #include "web_api_utils.h"
+#include "webhook_utils.h"
 #include "wifi_portal_html.h"
 
 namespace {
@@ -530,6 +532,8 @@ struct WifiManager::Impl {
     html.replace("%CONFIG_SOURCE%",
                  configSource.length() > 0 ? htmlEscape(configSource) : String("Built-in"));
     html.replace("%AP_SSID%", htmlEscape(apSsid));
+    const std::string sttUrl = appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
+    html.replace("%STT_URL%", htmlEscape(String(sttUrl.c_str())));
     html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
     webServer->send(200, "text/html", html);
   }
@@ -954,6 +958,8 @@ struct WifiManager::Impl {
       transportName = "macro";
     } else if (req.transport == ApiCommandTransport::BLE_TYPE_TEXT) {
       transportName = "ble_type";
+    } else if (req.transport == ApiCommandTransport::WEBHOOK) {
+      transportName = "webhook";
     }
     doc["transport"] = transportName;
     sendJsonDoc(200, doc);
@@ -1028,6 +1034,44 @@ struct WifiManager::Impl {
     sendJsonDoc(200, doc);
   }
 
+  void handleApiSttConfig() {
+    touchActivity();
+    if (appHooks.setSttUrl == nullptr) {
+      sendJsonError(503, "STT config unavailable");
+      return;
+    }
+
+    std::string url;
+    const String rawBody = webServer->arg("plain");
+    if (rawBody.length() > 0) {
+      JsonDocument reqDoc;
+      const DeserializationError err = deserializeJson(reqDoc, rawBody);
+      if (err || !reqDoc.is<JsonObject>()) {
+        sendJsonError(400, "Invalid JSON body");
+        return;
+      }
+      if (reqDoc["url"].is<const char*>()) {
+        url = reqDoc["url"].as<const char*>();
+      }
+    } else if (webServer->hasArg("url")) {
+      url = webServer->arg("url").c_str();
+    }
+
+    std::string errMsg;
+    if (!appHooks.setSttUrl(url, &errMsg)) {
+      sendJsonError(400, errMsg.empty() ? "Invalid STT URL" : errMsg.c_str());
+      return;
+    }
+
+    const std::string savedUrl =
+        appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["stt_url"] = savedUrl;
+    doc["stt_configured"] = !savedUrl.empty();
+    sendJsonDoc(200, doc);
+  }
+
   void handleApiStatus() {
     touchActivity();
     JsonDocument doc;
@@ -1042,6 +1086,10 @@ struct WifiManager::Impl {
     doc["ap_ssid"] = apSsid;
     doc["config_source"] = configSource.length() > 0 ? configSource : String("Built-in");
     doc["idle_timeout_s"] = idleTimeoutSec;
+    const std::string sttUrl = appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
+    doc["stt_enabled"] = appHooks.isSttEnabled != nullptr ? appHooks.isSttEnabled() : false;
+    doc["stt_configured"] = !sttUrl.empty();
+    doc["stt_url"] = sttUrl;
 
     sendJsonDoc(200, doc);
   }
@@ -1114,6 +1162,7 @@ struct WifiManager::Impl {
     webServer->on("/api/devices", HTTP_GET, [this]() { handleApiDevices(); });
     webServer->on("/api/send", HTTP_POST, [this]() { handleApiSend(); });
     webServer->on("/api/type", HTTP_POST, [this]() { handleApiType(); });
+    webServer->on("/api/stt-config", HTTP_POST, [this]() { handleApiSttConfig(); });
     registerConfigRoutes();
 
     webServer->on("/reboot_ap", HTTP_GET, [this]() {

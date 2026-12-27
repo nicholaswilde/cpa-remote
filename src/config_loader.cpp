@@ -21,7 +21,9 @@
 #include "config.h"
 #include "devices.h"
 #include "macro_runner.h"
+#include "voice_stt_utils.h"
 #include "web_api_utils.h"
+#include "webhook_utils.h"
 
 namespace {
 
@@ -501,6 +503,77 @@ char assignKey(const std::string& name, bool used[128]) {
   return 0;
 }
 
+bool parseWebhookObject(JsonObjectConst obj, WebhookAction* out) {
+  if (out == nullptr) {
+    return false;
+  }
+  const char* urlStr = obj["url"].as<const char*>();
+  if (urlStr == nullptr || urlStr[0] == '\0') {
+    return false;
+  }
+  if (!parseHttpUrl(urlStr, nullptr)) {
+    return false;
+  }
+
+  WebhookAction action;
+  action.url = trimCopy(urlStr);
+
+  const char* methodStr = obj["method"].as<const char*>();
+  if (methodStr != nullptr && methodStr[0] != '\0') {
+    if (!normalizeHttpMethod(methodStr, &action.method)) {
+      return false;
+    }
+  } else {
+    action.method = "POST";
+  }
+
+  const char* contentTypeStr = obj["content_type"].as<const char*>();
+  if (contentTypeStr != nullptr && contentTypeStr[0] != '\0') {
+    const std::string ct = trimCopy(contentTypeStr);
+    if (!webhook_detail::hasControlChars(ct)) {
+      action.contentType = ct;
+    }
+  }
+
+  JsonVariantConst bodyVar = obj["body"];
+  if (!bodyVar.isNull()) {
+    std::string bodyStr;
+    if (bodyVar.is<const char*>()) {
+      bodyStr = bodyVar.as<const char*>();
+    } else if (bodyVar.is<JsonObjectConst>() || bodyVar.is<JsonArrayConst>()) {
+      serializeJson(bodyVar, bodyStr);
+    }
+    if (bodyStr.size() > MAX_WEBHOOK_BODY_LEN) {
+      return false;
+    }
+    action.body = std::move(bodyStr);
+  }
+
+  JsonObjectConst headersObj = obj["headers"].as<JsonObjectConst>();
+  if (!headersObj.isNull()) {
+    for (JsonPairConst kv : headersObj) {
+      if (action.headers.size() >= MAX_WEBHOOK_HEADERS) {
+        break;
+      }
+      const char* valStr = kv.value().as<const char*>();
+      if (valStr == nullptr) {
+        continue;
+      }
+      const std::string name = trimCopy(kv.key().c_str());
+      const std::string value = trimCopy(valStr);
+      if (isValidHeaderToken(name, value)) {
+        WebhookHeader hdr;
+        hdr.name = name;
+        hdr.value = value;
+        action.headers.push_back(std::move(hdr));
+      }
+    }
+  }
+
+  *out = std::move(action);
+  return true;
+}
+
 bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
   if (out == nullptr) {
     return false;
@@ -563,11 +636,29 @@ bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
         }
         step.text = textVal;
       }
+      JsonObjectConst webhookObj = stepObj["webhook"].as<JsonObjectConst>();
+      if (!webhookObj.isNull()) {
+        if (!parseWebhookObject(webhookObj, &step.webhook)) {
+          continue;
+        }
+      } else if (!stepObj["url"].isNull()) {
+        if (!parseWebhookObject(stepObj, &step.webhook)) {
+          continue;
+        }
+      }
       if (step.hasAction() || step.delayMs > 0) {
         cmd.macroSteps.push_back(std::move(step));
       }
     }
     if (cmd.macroSteps.empty()) {
+      return false;
+    }
+    *out = std::move(cmd);
+    return true;
+  }
+
+  if (!obj["url"].isNull()) {
+    if (!parseWebhookObject(obj, &cmd.webhook)) {
       return false;
     }
     *out = std::move(cmd);
@@ -620,6 +711,35 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     if (defaultDev != nullptr && defaultDev[0] != '\0') {
       config->defaultDevice = defaultDev;
     }
+    const char* npUrl = doc["now_playing_url"].as<const char*>();
+    if (npUrl != nullptr && npUrl[0] != '\0' && parseHttpUrl(npUrl, nullptr)) {
+      config->nowPlayingUrl = trimCopy(npUrl);
+    }
+    const char* sttUrl = doc["stt_url"].as<const char*>();
+    if (sttUrl != nullptr && sttUrl[0] != '\0') {
+      const std::string trimmed = trimCopy(sttUrl);
+      if (trimmed.size() <= MAX_STT_URL_LEN && parseHttpUrl(trimmed, nullptr)) {
+        config->sttUrl = trimmed;
+      }
+    }
+    const char* sttAuth = doc["stt_auth"].as<const char*>();
+    if (sttAuth != nullptr && sttAuth[0] != '\0') {
+      const std::string trimmed = trimCopy(sttAuth);
+      if (!webhook_detail::hasControlChars(trimmed) &&
+          trimmed.size() <= MAX_WEBHOOK_HEADER_VALUE) {
+        config->sttAuth = trimmed;
+      }
+    }
+    const char* sttModel = doc["stt_model"].as<const char*>();
+    if (sttModel != nullptr && sttModel[0] != '\0') {
+      const std::string trimmed = trimCopy(sttModel);
+      if (!webhook_detail::hasControlChars(trimmed)) {
+        config->sttModel = trimmed;
+      }
+    }
+    if (doc["stt_submit"].is<bool>()) {
+      config->sttSubmit = doc["stt_submit"].as<bool>();
+    }
   }
 
   JsonArrayConst devArr = doc["devices"].as<JsonArrayConst>();
@@ -646,8 +766,9 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     Device device;
     device.name = nameStr;
     const char* modeStr = devObj["mode"].as<const char*>();
-    const bool isMacroMode = modeStr != nullptr && toLowerCopy(modeStr) == "macro";
-    if (modeStr != nullptr && toLowerCopy(modeStr) == "ble") {
+    const std::string modeLower = modeStr != nullptr ? toLowerCopy(modeStr) : std::string();
+    const bool isMacroMode = modeLower == "macro";
+    if (modeLower == "ble") {
       device.mode = DeviceMode::BLE_KEYBOARD;
       uint64_t slotVal = 0;
       if (parseUint64Variant(devObj["ble_slot"], &slotVal)) {
@@ -660,6 +781,12 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
           device.bleName = trimmed;
         }
       }
+      const char* devNpUrl = devObj["now_playing_url"].as<const char*>();
+      if (devNpUrl != nullptr && devNpUrl[0] != '\0' && parseHttpUrl(devNpUrl, nullptr)) {
+        device.nowPlayingUrl = trimCopy(devNpUrl);
+      }
+    } else if (modeLower == "webhook") {
+      device.mode = DeviceMode::WEBHOOK;
     } else {
       device.mode = DeviceMode::IR;
     }
@@ -667,6 +794,8 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     uint16_t defaultAccent = Theme::ACCENT_TV;
     if (device.mode == DeviceMode::BLE_KEYBOARD) {
       defaultAccent = Theme::ACCENT_BLE;
+    } else if (device.mode == DeviceMode::WEBHOOK) {
+      defaultAccent = Theme::ACCENT_WIFI;
     } else if (isMacroMode) {
       defaultAccent = Theme::ACCENT_SETTINGS;
     }
@@ -677,6 +806,8 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
       device.subtitle = subtitleStr;
     } else if (device.mode == DeviceMode::BLE_KEYBOARD) {
       device.subtitle = "BLE Keyboard";
+    } else if (device.mode == DeviceMode::WEBHOOK) {
+      device.subtitle = "Webhooks";
     } else if (isMacroMode) {
       device.subtitle = "Macros";
     } else {
@@ -1025,6 +1156,17 @@ void mergeDefaultDevices(LoadedConfig* config) {
   }
 }
 
+void applyDefaultNowPlayingUrl(LoadedConfig* config) {
+  if (config == nullptr || config->nowPlayingUrl.empty()) {
+    return;
+  }
+  for (auto& device : config->devices) {
+    if (device.mode == DeviceMode::BLE_KEYBOARD && device.nowPlayingUrl.empty()) {
+      device.nowPlayingUrl = config->nowPlayingUrl;
+    }
+  }
+}
+
 void resolveHybridLinks(LoadedConfig* config, const std::vector<PendingHybridRef>& pendingHybrids) {
   for (const auto& ref : pendingHybrids) {
     if (ref.deviceIndex >= config->devices.size()) {
@@ -1065,6 +1207,7 @@ bool loadFromFs(fs::FS& fs, ConfigSource source, LoadedConfig* outConfig) {
     mergeDefaultDevices(&config);
   }
 
+  applyDefaultNowPlayingUrl(&config);
   resolveHybridLinks(&config, pendingHybrids);
 
   if (config.devices.empty()) {
@@ -1170,6 +1313,7 @@ bool parseConfigJsonText(const char* jsonText, LoadedConfig* outConfig) {
   if (includeDefaults) {
     mergeDefaultDevices(&config);
   }
+  applyDefaultNowPlayingUrl(&config);
   resolveHybridLinks(&config, pendingHybrids);
 
   if (config.devices.empty()) {

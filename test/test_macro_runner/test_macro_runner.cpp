@@ -176,6 +176,29 @@ void test_wave6_macro_hold_cap_and_abort() {
   TEST_ASSERT_EQUAL(MacroTickResult::IDLE, runner.tick(500, &out, &num, &total));
 }
 
+void test_wave8_macro_webhook_step() {
+  MacroStep wh;
+  wh.label = "Dim Lights";
+  wh.webhook.url = "http://192.168.1.50:8123/api/webhook/dim";
+  wh.webhook.method = "POST";
+  wh.holdMs = 500;
+  wh.delayMs = 300;
+
+  MacroRunner runner;
+  runner.start("Movie", "Activities", {wh}, 0);
+  MacroStep out;
+  size_t num = 0;
+  size_t total = 0;
+
+  TEST_ASSERT_EQUAL(MacroTickResult::RUN_STEP, runner.tick(0, &out, &num, &total));
+  TEST_ASSERT_TRUE(out.hasWebhookAction());
+  TEST_ASSERT_EQUAL_UINT32(1, num);
+  TEST_ASSERT_EQUAL_UINT32(1, total);
+  TEST_ASSERT_FALSE(runner.isHolding());
+  TEST_ASSERT_EQUAL(MacroTickResult::WAITING, runner.tick(100, &out, &num, &total));
+  TEST_ASSERT_EQUAL(MacroTickResult::COMPLETED, runner.tick(300, &out, &num, &total));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -187,5 +210,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_macro_runner_empty_and_cap);
   RUN_TEST(test_wave6_macro_hold_and_text);
   RUN_TEST(test_wave6_macro_hold_cap_and_abort);
+  RUN_TEST(test_wave8_macro_webhook_step);
   return UNITY_END();
 }

@@ -478,7 +478,13 @@ inline void populateDevicesJson(JsonDocument& doc, const std::vector<Device>& de
     devObj["index"] = outIndex++;
     devObj["name"] = device.name;
     devObj["subtitle"] = device.subtitle;
-    devObj["mode"] = device.mode == DeviceMode::BLE_KEYBOARD ? "ble" : "ir";
+    if (device.mode == DeviceMode::BLE_KEYBOARD) {
+      devObj["mode"] = "ble";
+    } else if (device.mode == DeviceMode::WEBHOOK) {
+      devObj["mode"] = "webhook";
+    } else {
+      devObj["mode"] = "ir";
+    }
     if (device.mode == DeviceMode::BLE_KEYBOARD) {
       devObj["ble_enabled"] = bleEnabled;
       devObj["ble_connected"] = bleConnected;
@@ -525,6 +531,10 @@ inline void populateDevicesJson(JsonDocument& doc, const std::vector<Device>& de
         if (cmd.isMacro()) {
           cmdObj["transport"] = "macro";
           cmdObj["steps"] = cmd.macroSteps.size();
+          cmdObj["has_signal"] = true;
+        } else if (cmd.isWebhook()) {
+          cmdObj["transport"] = "webhook";
+          cmdObj["method"] = cmd.webhook.method;
           cmdObj["has_signal"] = true;
         } else {
           cmdObj["transport"] = "ir";
@@ -599,7 +609,7 @@ inline ApiSendResolveStatus resolveRemoteApiCommand(const std::vector<Device>& d
 
   const Device& device = devices[static_cast<size_t>(deviceIdx)];
 
-  if (device.mode == DeviceMode::IR) {
+  if (device.mode == DeviceMode::IR || device.mode == DeviceMode::WEBHOOK) {
     const IrCommand* cmd = targetKey != 0 ? web_api_detail::findByKey(device.commands, targetKey)
                                           : web_api_detail::findByLabel(device.commands, labelTrim);
     if (cmd == nullptr) {
@@ -613,6 +623,16 @@ inline ApiSendResolveStatus resolveRemoteApiCommand(const std::vector<Device>& d
       }
       if (outRequest != nullptr) {
         outRequest->transport = ApiCommandTransport::MACRO;
+        outRequest->deviceName = device.name;
+        outRequest->label = cmd->label;
+        outRequest->key = cmd->key;
+        outRequest->irCommand = *cmd;
+      }
+      return ApiSendResolveStatus::OK;
+    }
+    if (cmd->isWebhook()) {
+      if (outRequest != nullptr) {
+        outRequest->transport = ApiCommandTransport::WEBHOOK;
         outRequest->deviceName = device.name;
         outRequest->label = cmd->label;
         outRequest->key = cmd->key;

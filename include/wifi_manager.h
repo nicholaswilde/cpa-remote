@@ -34,6 +34,7 @@ enum class ApiCommandTransport {
   BLE_NAV,
   MACRO,
   BLE_TYPE_TEXT,
+  WEBHOOK,
 };
 
 struct RemoteSendRequest {
@@ -53,6 +54,9 @@ struct WifiAppHooks {
   bool (*isBleEnabled)() = nullptr;
   bool (*isBleConnected)() = nullptr;
   bool (*reloadConfig)() = nullptr;
+  std::string (*getSttUrl)() = nullptr;
+  bool (*setSttUrl)(const std::string& url, std::string* errorOut) = nullptr;
+  bool (*isSttEnabled)() = nullptr;
 };
 
 class WifiManager {

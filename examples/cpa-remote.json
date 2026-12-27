@@ -2,6 +2,8 @@
   "ble_name": "cpa-remote",
   "default_device": "BLE Remote",
   "include_defaults": false,
+  "now_playing_url": "http://192.168.1.50:8123/api/states/media_player.apple_tv",
+  "stt_url": "http://192.168.1.60:8080/inference",
   "devices": [
     {
       "name": "Apple TV",
@@ -61,6 +63,45 @@
             { "device": "BLE Remote", "label": "OK", "delay_ms": 400 },
             { "device": "LG TV", "label": "POWER" }
           ]
+        },
+        {
+          "key": "3",
+          "label": "Movie Night",
+          "steps": [
+            {
+              "label": "Dim Lights",
+              "url": "http://192.168.1.50:8123/api/webhook/movie-lights",
+              "method": "POST",
+              "delay_ms": 500
+            },
+            { "device": "LG TV", "label": "POWER" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Apps",
+      "subtitle": "Webhooks",
+      "mode": "webhook",
+      "accent": "blue",
+      "commands": [
+        {
+          "key": "1",
+          "label": "Plex",
+          "url": "http://192.168.1.50:8123/api/webhook/atv-plex",
+          "method": "POST"
+        },
+        {
+          "key": "2",
+          "label": "YouTube",
+          "url": "http://192.168.1.50:8123/api/webhook/atv-youtube",
+          "method": "POST"
+        },
+        {
+          "key": "3",
+          "label": "Netflix",
+          "url": "http://192.168.1.50:8123/api/webhook/atv-netflix",
+          "method": "POST"
         }
       ]
     }

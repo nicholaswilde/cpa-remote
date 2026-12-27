@@ -206,6 +206,14 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
     </form>
     <p id="atv-status" class="type-status"></p>
   </div>
+  <div class="type-box">
+    <p class="type-title">Voice Search (STT)</p>
+    <form onsubmit="return saveSttUrl(event);">
+      <input type="text" id="stt-url" class="type-input" maxlength="192" value="%STT_URL%" placeholder="http://192.168.1.50:8080/inference" autocomplete="off" spellcheck="false">
+      <button type="submit" id="stt-btn" class="btn btn-type">Save STT URL</button>
+    </form>
+    <p id="stt-status" class="type-status"></p>
+  </div>
   <a href="/wifi" class="btn btn-settings">Wi-Fi Settings</a>
   <a href="/config" class="btn btn-config">Config Manager</a>
   <a href="/update" class="btn btn-update">Firmware Update</a>
@@ -248,6 +256,37 @@ function sendAtvText(e) {
       } else {
         status.style.color = '#f38ba8';
         status.textContent = (res.data && res.data.error) ? res.data.error : 'Failed to send';
+      }
+    })
+    .catch(function() {
+      if (btn) btn.disabled = false;
+      if (status) { status.style.color = '#f38ba8'; status.textContent = 'Network error'; }
+    });
+  return false;
+}
+function saveSttUrl(e) {
+  if (e) e.preventDefault();
+  var input = document.getElementById('stt-url');
+  var btn = document.getElementById('stt-btn');
+  var status = document.getElementById('stt-status');
+  var url = input ? input.value.trim() : '';
+  if (btn) btn.disabled = true;
+  if (status) { status.style.color = '#a6adc8'; status.textContent = 'Saving...'; }
+  fetch('/api/stt-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: url })
+  })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (btn) btn.disabled = false;
+      if (!status) return;
+      if (res.ok && res.data && res.data.ok) {
+        status.style.color = '#a6e3a1';
+        status.textContent = res.data.stt_configured ? 'Saved' : 'Cleared';
+      } else {
+        status.style.color = '#f38ba8';
+        status.textContent = (res.data && res.data.error) ? res.data.error : 'Save failed';
       }
     })
     .catch(function() {

@@ -308,7 +308,8 @@ void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, 
 }
 
 void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const char* statusText,
-                     int batteryPct, WifiState wifiState) {
+                     int batteryPct, WifiState wifiState, const char* nowPlayingText,
+                     const BleVoiceOverlay* voice, bool voiceEnabled) {
   canvas.fillScreen(Theme::BG);
   if (device.bleSlot > 0) {
     char badge[4];
@@ -320,16 +321,66 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
     drawStatusBar(typeMode ? "BLE · TYPE" : "BLE · NAV", batteryPct, wifiState);
   }
 
-  const uint16_t borderColor = connected ? Theme::BATTERY_OK : Theme::BLE_WAIT;
-  const uint16_t textColor = connected ? Theme::TEXT : Theme::BLE_WAIT;
-  drawStatusPill(statusText, borderColor, textColor);
+  const bool showRecording = voice != nullptr && voice->recording;
+  const bool showTranscribing = voice != nullptr && !voice->recording && voice->transcribing;
+  const bool showNowPlaying = !showRecording && !showTranscribing && connected &&
+                              nowPlayingText != nullptr && nowPlayingText[0] != '\0' &&
+                              strcmp(statusText, "BLE Connected") == 0;
+
+  if (showRecording) {
+    constexpr int16_t pillX = 8;
+    constexpr int16_t pillY = 26;
+    constexpr int16_t pillW = SCREEN_WIDTH - 16;
+    constexpr int16_t pillH = 22;
+    canvas.fillRoundRect(pillX, pillY, pillW, pillH, 6, Theme::SURFACE);
+    canvas.drawRoundRect(pillX, pillY, pillW, pillH, 6, Theme::BATTERY_LOW);
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextDatum(middle_left);
+    canvas.setTextColor(Theme::BATTERY_LOW, Theme::SURFACE);
+    canvas.drawString(statusText, pillX + 8, pillY + (pillH / 2) + 1);
+
+    constexpr int16_t vuW = 92;
+    constexpr int16_t vuH = 8;
+    const int16_t vuX = pillX + pillW - vuW - 8;
+    const int16_t vuY = pillY + (pillH - vuH) / 2;
+    canvas.fillRoundRect(vuX, vuY, vuW, vuH, 3, Theme::MANTLE);
+    canvas.drawRoundRect(vuX, vuY, vuW, vuH, 3, Theme::BATTERY_LOW);
+    const uint8_t pct = voice->levelPct > 100 ? 100 : voice->levelPct;
+    const int16_t fillW = static_cast<int16_t>(((vuW - 2) * pct) / 100);
+    if (fillW > 0) {
+      canvas.fillRoundRect(vuX + 1, vuY + 1, fillW, vuH - 2, 2, Theme::BATTERY_LOW);
+    }
+  } else if (showTranscribing) {
+    drawStatusPill("Transcribing...", Theme::BLE_WAIT, Theme::BLE_WAIT);
+  } else if (showNowPlaying) {
+    char npBuf[48];
+    snprintf(npBuf, sizeof(npBuf), "NP: %.40s", nowPlayingText);
+    constexpr int16_t pillX = 8;
+    constexpr int16_t pillY = 26;
+    constexpr int16_t pillW = SCREEN_WIDTH - 16;
+    constexpr int16_t pillH = 22;
+    canvas.fillRoundRect(pillX, pillY, pillW, pillH, 6, Theme::SURFACE);
+    canvas.drawRoundRect(pillX, pillY, pillW, pillH, 6, Theme::ACCENT_BLE);
+    canvas.setFont(strlen(npBuf) > 22 ? static_cast<const lgfx::IFont*>(&fonts::Font0)
+                                      : static_cast<const lgfx::IFont*>(&fonts::Font2));
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(Theme::TEXT, Theme::SURFACE);
+    canvas.drawString(npBuf, SCREEN_WIDTH / 2, pillY + (pillH / 2) + (strlen(npBuf) > 22 ? 0 : 1));
+  } else {
+    const uint16_t borderColor = connected ? Theme::BATTERY_OK : Theme::BLE_WAIT;
+    const uint16_t textColor = connected ? Theme::TEXT : Theme::BLE_WAIT;
+    drawStatusPill(statusText, borderColor, textColor);
+  }
 
   if (!typeMode) {
     drawCommandGrid(device, 0);
     canvas.setFont(&fonts::Font0);
     canvas.setTextDatum(bottom_center);
     canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
-    canvas.drawString("Tab:Type r:Rec x:Stp [/]:Trk s:Srch", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+    canvas.drawString(voiceEnabled ? "Tab:Type v/G0:Voice r:Rec s:Srch"
+                                   : "Tab:Type r:Rec x:Stp [/]:Trk s:Srch",
+                      SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
   } else {
     constexpr int16_t boxX = 8;
     constexpr int16_t boxY = 56;
@@ -349,7 +400,8 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
 
     canvas.setTextDatum(bottom_center);
     canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
-    canvas.drawString("Tab:Nav | `:Devices", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+    canvas.drawString(voiceEnabled ? "Tab:Nav | Hold G0:Voice | `:Dev" : "Tab:Nav | `:Devices",
+                      SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
   }
 
   canvas.pushSprite(0, 0);
@@ -453,7 +505,7 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
 
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected, const char* configReloadLabel,
-                    bool imuAvailable) {
+                    bool imuAvailable, const char* sttSourceLabel) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Settings", batteryPct, wifi.state);
 
@@ -537,6 +589,23 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
   const uint16_t flipMuteColor =
       (imuAvailable && prefs.flipMuteEnabled) ? Theme::BATTERY_OK : Theme::SUBTEXT;
 
+  const char* sttSrc =
+      (sttSourceLabel != nullptr && sttSourceLabel[0] != '\0') ? sttSourceLabel : "None";
+  const char* sttVal = "OFF";
+  uint16_t sttColor = Theme::SUBTEXT;
+  if (prefs.voiceSttEnabled) {
+    if (strcmp(sttSrc, "JSON") == 0) {
+      sttVal = "ON (JSON)";
+      sttColor = Theme::BATTERY_OK;
+    } else if (strcmp(sttSrc, "Saved") == 0) {
+      sttVal = "ON (Saved)";
+      sttColor = Theme::BATTERY_OK;
+    } else {
+      sttVal = "ON (No URL)";
+      sttColor = Theme::BLE_WAIT;
+    }
+  }
+
   struct SettingsRow {
     const char* label;
     const char* value;
@@ -559,6 +628,7 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
        prefs.soundEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT},
       {"IR Learn", "Start >", Theme::ACCENT_TV},
       {"IR RX Pin", irRxVal, Theme::ACCENT_TV},
+      {"Voice STT", sttVal, sttColor},
       {"Reload Config", reloadVal, reloadColor},
   };
   static_assert(sizeof(rows) / sizeof(rows[0]) == SETTINGS_ITEM_COUNT,

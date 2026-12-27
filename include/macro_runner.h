@@ -103,7 +103,7 @@ class MacroRunner {
         if (totalStepsOut != nullptr) {
           *totalStepsOut = steps_.size();
         }
-        if (!step.hasTextAction() && step.holdMs > 0) {
+        if (!step.hasTextAction() && !step.hasWebhookAction() && step.holdMs > 0) {
           const uint32_t cappedHold =
               step.holdMs > MAX_MACRO_HOLD_MS ? MAX_MACRO_HOLD_MS : step.holdMs;
           holding_ = true;

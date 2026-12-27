@@ -31,6 +31,11 @@ struct LoadedConfig {
   std::vector<Device> devices;
   std::string bleDeviceName;
   std::string defaultDevice;
+  std::string nowPlayingUrl;
+  std::string sttUrl;
+  std::string sttAuth;
+  std::string sttModel;
+  bool sttSubmit = false;
   ConfigSource source = ConfigSource::BUILTIN;
 };
 

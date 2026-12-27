@@ -694,6 +694,105 @@ void test_wave7_multi_host_ble_slots_json() {
   TEST_ASSERT_TRUE(cfg.devices[2].bleName.empty());
 }
 
+void test_wave8_webhooks_now_playing_and_stt_json() {
+  static constexpr const char* kJson = R"json({
+    "include_defaults": false,
+    "now_playing_url": "http://192.168.1.50:8123/api/states/media_player.atv",
+    "stt_url": "http://192.168.1.60:8080/inference",
+    "stt_auth": "Bearer secret",
+    "stt_model": "base.en",
+    "stt_submit": true,
+    "devices": [
+      {
+        "name": "Apps",
+        "mode": "webhook",
+        "commands": [
+          {
+            "key": "1",
+            "label": "Plex",
+            "url": "http://192.168.1.50:8123/api/webhook/plex",
+            "method": "post",
+            "body": {"app": "plex"},
+            "headers": {"X-Source": "cpa-remote", "Bad\r\nKey": "x"}
+          },
+          {
+            "key": "2",
+            "label": "Ping",
+            "url": "http://192.168.1.50:8080/ping",
+            "method": "GET"
+          },
+          {
+            "key": "3",
+            "label": "BadHttps",
+            "url": "https://192.168.1.50/secret"
+          },
+          {
+            "key": "4",
+            "label": "BadMethod",
+            "url": "http://192.168.1.50/x",
+            "method": "DELETE"
+          }
+        ]
+      },
+      {
+        "name": "BLE Remote",
+        "mode": "ble"
+      },
+      {
+        "name": "BLE Two",
+        "mode": "ble",
+        "now_playing_url": "http://192.168.1.51:8080/now_playing"
+      },
+      {
+        "name": "Activities",
+        "mode": "macro",
+        "commands": [
+          {
+            "key": "a",
+            "label": "Movie",
+            "steps": [
+              {"label": "Lights", "url": "http://192.168.1.50:8123/api/webhook/dim", "delay_ms": 200},
+              {"label": "Nested", "webhook": {"url": "http://192.168.1.50/nested", "body": "ok"}},
+              {"label": "Bad", "url": "https://example.com/nope"}
+            ]
+          }
+        ]
+      }
+    ]
+  })json";
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kJson, &cfg));
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/states/media_player.atv",
+                           cfg.nowPlayingUrl.c_str());
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.60:8080/inference", cfg.sttUrl.c_str());
+  TEST_ASSERT_EQUAL_STRING("Bearer secret", cfg.sttAuth.c_str());
+  TEST_ASSERT_EQUAL_STRING("base.en", cfg.sttModel.c_str());
+  TEST_ASSERT_TRUE(cfg.sttSubmit);
+
+  TEST_ASSERT_EQUAL_UINT32(4, cfg.devices.size());
+  TEST_ASSERT_EQUAL(DeviceMode::WEBHOOK, cfg.devices[0].mode);
+  TEST_ASSERT_EQUAL_UINT32(2, cfg.devices[0].commands.size());
+  TEST_ASSERT_TRUE(cfg.devices[0].commands[0].isWebhook());
+  TEST_ASSERT_TRUE(cfg.devices[0].commands[0].hasSignal());
+  TEST_ASSERT_EQUAL_STRING("POST", cfg.devices[0].commands[0].webhook.method.c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"app\":\"plex\"}", cfg.devices[0].commands[0].webhook.body.c_str());
+  TEST_ASSERT_EQUAL_UINT32(1, cfg.devices[0].commands[0].webhook.headers.size());
+  TEST_ASSERT_EQUAL_STRING("GET", cfg.devices[0].commands[1].webhook.method.c_str());
+
+  // Top-level now_playing_url propagates to BLE devices without an override
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/states/media_player.atv",
+                           cfg.devices[1].nowPlayingUrl.c_str());
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.51:8080/now_playing",
+                           cfg.devices[2].nowPlayingUrl.c_str());
+
+  // Macro steps support both flat and nested webhook; HTTPS step rejected
+  TEST_ASSERT_EQUAL_UINT32(2, cfg.devices[3].commands[0].macroSteps.size());
+  TEST_ASSERT_TRUE(cfg.devices[3].commands[0].macroSteps[0].hasWebhookAction());
+  TEST_ASSERT_TRUE(cfg.devices[3].commands[0].macroSteps[1].hasWebhookAction());
+  TEST_ASSERT_EQUAL_STRING("ok", cfg.devices[3].commands[0].macroSteps[1].webhook.body.c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -712,5 +811,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave6_macro_hold_text_parsing);
   RUN_TEST(test_wave6_apple_tv_learned_preset);
   RUN_TEST(test_wave7_multi_host_ble_slots_json);
+  RUN_TEST(test_wave8_webhooks_now_playing_and_stt_json);
   return UNITY_END();
 }
