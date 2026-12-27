@@ -69,6 +69,7 @@ struct IrLearnView {
 };
 
 void uiInit();
+void uiReadRowRGB(int16_t y, uint8_t* rgbBuf);
 void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int batteryPct,
                     const char* sourceLabel = "", WifiState wifiState = WifiState::IDLE);
 void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, size_t page = 0,

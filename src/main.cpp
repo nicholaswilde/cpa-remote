@@ -14,6 +14,7 @@
 #include "ir_types.h"
 #include "macro_runner.h"
 #include "power_policy.h"
+#include "screenshot_utils.h"
 #include "ui.h"
 #include "web_api_utils.h"
 #include "wifi_manager.h"
@@ -74,6 +75,7 @@ struct BleHoldState {
 
 IRsend irsend(IR_LED_PIN);
 WifiManager wifiManager;
+SerialMux serialMux;
 LoadedConfig appConfig;
 ScreenState currentScreen = ScreenState::LAUNCHER;
 ScreenState wifiReturnScreen = ScreenState::LAUNCHER;
@@ -989,6 +991,181 @@ void handleKey(char key, bool fnHeld) {
   }
 }
 
+bool writeSerialAll(const uint8_t* data, size_t len, uint32_t timeoutMs = 1500) {
+  const uint32_t startMs = millis();
+  size_t sent = 0;
+  while (sent < len) {
+    const size_t n = Serial.write(data + sent, len - sent);
+    if (n > 0) {
+      sent += n;
+    } else {
+      if (millis() - startMs >= timeoutMs) {
+        return false;
+      }
+      yield();
+    }
+  }
+  return true;
+}
+
+void streamScreenshotOverSerial() {
+  lastActivityMs = millis();
+  applyDisplayPower(DisplayPowerState::ACTIVE);
+  screenDirty = false;
+  renderCurrentScreen();
+
+  const size_t payloadBytes =
+      static_cast<size_t>(SCREEN_WIDTH) * static_cast<size_t>(SCREEN_HEIGHT) * 3u;
+  Serial.printf("\n%s %d %d RGB888 %u\n", SCREENSHOT_BEGIN_PREFIX, SCREEN_WIDTH, SCREEN_HEIGHT,
+                static_cast<unsigned>(payloadBytes));
+
+  uint8_t rowBuf[SCREEN_WIDTH * 3];
+  uint32_t crc = screenshotCrc32Init();
+  for (int16_t y = 0; y < SCREEN_HEIGHT; ++y) {
+    uiReadRowRGB(y, rowBuf);
+    crc = screenshotCrc32Update(crc, rowBuf, sizeof(rowBuf));
+    if (!writeSerialAll(rowBuf, sizeof(rowBuf))) {
+      return;
+    }
+    if ((y & 7) == 7) {
+      yield();
+    }
+  }
+
+  crc = screenshotCrc32Finalize(crc);
+  Serial.printf("%s %08lX\n", SCREENSHOT_END_PREFIX, static_cast<unsigned long>(crc));
+  Serial.flush();
+}
+
+void applySerialScreenTarget(const SerialCommand& cmd) {
+  lastActivityMs = millis();
+  applyDisplayPower(DisplayPowerState::ACTIVE);
+  keyRepeat.reset();
+  releaseBleHold();
+  macroRunner.abort();
+
+  if (currentScreen == ScreenState::IR_LEARN && irLearnIsActive()) {
+    irLearnEnd();
+  }
+  if (currentScreen == ScreenState::WIFI_MANUAL && wifiManual.step == WifiManualStep::CONNECTING) {
+    wifiManager.cancelManualConnect();
+    lastWifiState = wifiManager.getState();
+  }
+
+  switch (cmd.screen) {
+    case SerialScreenTarget::LAUNCHER:
+      selectedDevice = 0;
+      currentScreen = ScreenState::LAUNCHER;
+      break;
+    case SerialScreenTarget::REMOTE: {
+      size_t idx = appConfig.devices.size();
+      for (size_t i = 0; i < appConfig.devices.size(); ++i) {
+        if (appConfig.devices[i].mode == DeviceMode::IR) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= appConfig.devices.size()) {
+        Serial.printf("%s no_ir_device\n", SCREENSHOT_ERR_PREFIX);
+        Serial.flush();
+        return;
+      }
+      selectedDevice = idx;
+      openSelectedRemote(false);
+      break;
+    }
+    case SerialScreenTarget::BLE:
+    case SerialScreenTarget::BLE_TYPE: {
+      size_t idx = appConfig.devices.size();
+      for (size_t i = 0; i < appConfig.devices.size(); ++i) {
+        if (appConfig.devices[i].mode == DeviceMode::BLE_KEYBOARD) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= appConfig.devices.size()) {
+        Serial.printf("%s no_ble_device\n", SCREENSHOT_ERR_PREFIX);
+        Serial.flush();
+        return;
+      }
+      selectedDevice = idx;
+      openSelectedRemote(false);
+      bleTypeMode = (cmd.screen == SerialScreenTarget::BLE_TYPE);
+      break;
+    }
+    case SerialScreenTarget::SETTINGS:
+      selectedSetting = 0;
+      currentScreen = ScreenState::SETTINGS;
+      break;
+    case SerialScreenTarget::WIFI:
+      wifiReturnScreen = ScreenState::LAUNCHER;
+      currentScreen = ScreenState::WIFI;
+      break;
+    case SerialScreenTarget::WIFI_MANUAL:
+      openManualWifi();
+      break;
+    case SerialScreenTarget::IR_LEARN:
+      irLearnView = IrLearnView{};
+      irLearnView.rxPin = appPrefs.irRxPin;
+      learnedSignals.clear();
+      lastCursorBlinkMs = millis();
+      currentScreen = ScreenState::IR_LEARN;
+      break;
+    case SerialScreenTarget::DEVICE_INDEX:
+      if (cmd.deviceIndex >= appConfig.devices.size()) {
+        Serial.printf("%s invalid_device_index\n", SCREENSHOT_ERR_PREFIX);
+        Serial.flush();
+        return;
+      }
+      selectedDevice = cmd.deviceIndex;
+      if (appConfig.devices[selectedDevice].mode == DeviceMode::SETTINGS) {
+        currentScreen = ScreenState::SETTINGS;
+      } else {
+        openSelectedRemote(false);
+      }
+      break;
+  }
+
+  renderCurrentScreen();
+  Serial.printf("%s SCREEN %s\n", SCREENSHOT_OK_PREFIX, cmd.arg.c_str());
+  Serial.flush();
+}
+
+void pollSerialCommands() {
+  while (Serial.available() > 0) {
+    const int raw = Serial.read();
+    if (raw < 0) {
+      break;
+    }
+    const uint8_t b = static_cast<uint8_t>(raw);
+    const SerialMuxResult res = serialMux.feed(b);
+    if (res.forwardToImprov) {
+      wifiManager.feedImprovByte(b);
+    }
+    if (res.hasCommand) {
+      const SerialCommand cmd = parseSerialCommand(res.commandLine);
+      switch (cmd.kind) {
+        case SerialCommandKind::PING:
+          Serial.printf("%s PONG\n", SCREENSHOT_OK_PREFIX);
+          Serial.flush();
+          break;
+        case SerialCommandKind::SCREENSHOT:
+          streamScreenshotOverSerial();
+          break;
+        case SerialCommandKind::SET_SCREEN:
+          applySerialScreenTarget(cmd);
+          break;
+        case SerialCommandKind::INVALID:
+          Serial.printf("%s unknown_command\n", SCREENSHOT_ERR_PREFIX);
+          Serial.flush();
+          break;
+        case SerialCommandKind::NONE:
+          break;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 void setup() {
@@ -1032,6 +1209,7 @@ void setup() {
 
 void loop() {
   M5Cardputer.update();
+  pollSerialCommands();
   wifiManager.update();
 
   const WifiState currentWifiState = wifiManager.getState();

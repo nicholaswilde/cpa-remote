@@ -12,7 +12,7 @@ const char WIFI_PORTAL_HTML[] PROGMEM = R"rawhtml(
 <meta charset="UTF-8">
 %META_REFRESH%
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cpa-remote Setup</title>
+<title>Cardputer Adv Remote Setup</title>
 <style>
 body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
 .card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }
@@ -62,7 +62,7 @@ function togglePwd(id, el) {
 </head>
 <body>
 <div class="card">
-  <h2>cpa-remote Setup</h2>
+  <h2>Cardputer Adv Remote Setup</h2>
   <p class="subtitle">Version %FW_VERSION%</p>
   <form method="POST" action="/save">
     <div class="section-title">Wi-Fi Connection</div>

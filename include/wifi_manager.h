@@ -61,6 +61,7 @@ class WifiManager {
 
   void begin(const char* configSourceLabel = "");
   void update();
+  void feedImprovByte(uint8_t byte);
   void setAppHooks(const WifiAppHooks& hooks);
   void setConfigSource(const char* configSourceLabel);
   bool popQueuedCommand(RemoteSendRequest* out);

@@ -87,6 +87,12 @@ tasks:
     cmds:
       - uv run scripts/release_summary.py {{.CLI_ARGS}}
 
+  screenshots:
+    desc: Capture device screenshots over USB serial into screenshots/
+    aliases: [screenshot]
+    cmds:
+      - uv run scripts/capture_screenshots.py {{.CLI_ARGS}}
+
   default:
     cmds:
       - task -l

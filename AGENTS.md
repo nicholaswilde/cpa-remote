@@ -32,11 +32,13 @@ cpa-remote/
 │   ├── devices.h               # Built-in default device builder declarations
 │   ├── macro_runner.h          # Pure C++17 non-blocking multi-device macro scheduler
 │   ├── power_policy.h          # Pure C++17 display/radio power presets, timers & label formatters
+│   ├── screenshot_utils.h      # Pure C++17 CRC32, CPA: serial command parser & Improv SerialMux
 │   ├── ui.h                    # UI declarations and SettingsItem enum
 │   ├── web_api_utils.h         # Pure C++17 config validation, REST JSON & send queue
 │   ├── wifi_manager.h          # Isolated custom Wi-Fi manager API (no WiFi/WebServer leak)
 │   └── wifi_portal_html.h      # Catppuccin Mocha PROGMEM HTML/CSS/JS portal templates
 ├── scripts/
+│   ├── capture_screenshots.py  # Captures RGB888 screenshots over USB-C serial and encodes PNGs
 │   ├── ir_to_json.py           # Converts Flipper .ir files into cpa-remote JSON config
 │   ├── merge_firmware.py       # Injects FW_VERSION + runs esptool merge_bin
 │   ├── release.sh              # Pre-release check, version bump, tag & atomic push
@@ -54,8 +56,10 @@ cpa-remote/
 │   ├── test_ir_learn/          # PlatformIO native Unity tests for ir_learn_utils
 │   ├── test_macro_runner/      # PlatformIO native Unity tests for macro_runner
 │   ├── test_power_policy/      # PlatformIO native Unity tests for power_policy
+│   ├── test_screenshot_utils/  # PlatformIO native Unity tests for screenshot_utils
 │   └── test_web_api/           # PlatformIO native Unity tests for web_api_utils
 ├── tests/
+│   ├── test_capture_screenshots.py # pytest suite for scripts/capture_screenshots.py
 │   └── test_ir_to_json.py      # pytest suite for scripts/ir_to_json.py
 ├── Taskfile.yml                # go-task build/flash/monitor/merge/clean workflows
 ├── platformio.ini              # Board env, lib_deps, extra_scripts
@@ -87,6 +91,7 @@ cpa-remote/
 - `task erase` — erase ESP32-S3 flash.
 - `task check` — run PlatformIO static analysis.
 - `task test` — run unit tests (`task test:py` + `task test:native`).
+- `task screenshots` — capture device PNG screenshots over USB-C serial into `screenshots/`.
 
 `Taskfile.yml` resolves `pio` on `PATH` with fallback to `$HOME/.platformio/penv/bin/pio`.
 

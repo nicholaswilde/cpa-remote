@@ -109,6 +109,51 @@ const char* stateToString(WifiState state) {
   return "idle";
 }
 
+class ImprovBridgeStream : public Stream {
+ public:
+  void pushRx(uint8_t byte) {
+    const uint8_t next = static_cast<uint8_t>((head_ + 1u) % kBufSize);
+    if (next == tail_) {
+      return;
+    }
+    buf_[head_] = byte;
+    head_ = next;
+  }
+
+  int available() override {
+    if (head_ >= tail_) {
+      return static_cast<int>(head_ - tail_);
+    }
+    return static_cast<int>(kBufSize - tail_ + head_);
+  }
+
+  int read() override {
+    if (head_ == tail_) {
+      return -1;
+    }
+    const uint8_t b = buf_[tail_];
+    tail_ = static_cast<uint8_t>((tail_ + 1u) % kBufSize);
+    return b;
+  }
+
+  int peek() override {
+    if (head_ == tail_) {
+      return -1;
+    }
+    return buf_[tail_];
+  }
+
+  size_t write(uint8_t b) override { return Serial.write(b); }
+  size_t write(const uint8_t* buffer, size_t size) override { return Serial.write(buffer, size); }
+  void flush() override { Serial.flush(); }
+
+ private:
+  static constexpr uint8_t kBufSize = 16;
+  uint8_t buf_[kBufSize] = {};
+  uint8_t head_ = 0;
+  uint8_t tail_ = 0;
+};
+
 }  // namespace
 
 struct WifiManager::Impl {
@@ -143,6 +188,7 @@ struct WifiManager::Impl {
 
   DNSServer* dnsServer = nullptr;
   WebServer* webServer = nullptr;
+  ImprovBridgeStream improvStream;
   ImprovWiFi* improv = nullptr;
   bool mdnsStarted = false;
 
@@ -304,7 +350,7 @@ struct WifiManager::Impl {
       return;
     }
     active = this;
-    improv = new ImprovWiFi(&Serial);
+    improv = new ImprovWiFi(&improvStream);
     improv->setDeviceInfo(ImprovTypes::ChipFamily::CF_ESP32_S3, WIFI_DEFAULT_HOSTNAME, FW_VERSION,
                           WIFI_DEFAULT_HOSTNAME, "http://{LOCAL_IPV4}");
     improv->setCustomConnectWiFi(&Impl::improvConnectCallback);
@@ -1095,8 +1141,16 @@ void WifiManager::begin(const char* configSourceLabel) {
   }
 }
 
+void WifiManager::feedImprovByte(uint8_t byte) {
+  if (impl_->improv == nullptr) {
+    return;
+  }
+  impl_->improvStream.pushRx(byte);
+  impl_->improv->handleSerial();
+}
+
 void WifiManager::update() {
-  if (impl_->improv != nullptr) {
+  while (impl_->improv != nullptr && impl_->improvStream.available() > 0) {
     impl_->improv->handleSerial();
   }
 

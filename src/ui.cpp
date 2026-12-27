@@ -172,10 +172,17 @@ void uiInit() {
   canvas.setTextWrap(false);
 }
 
+void uiReadRowRGB(int16_t y, uint8_t* rgbBuf) {
+  if (rgbBuf == nullptr || y < 0 || y >= SCREEN_HEIGHT) {
+    return;
+  }
+  canvas.readRectRGB(0, y, SCREEN_WIDTH, 1, rgbBuf);
+}
+
 void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int batteryPct,
                     const char* sourceLabel, WifiState wifiState) {
   canvas.fillScreen(Theme::BG);
-  drawStatusBar("cpa-remote", batteryPct, wifiState);
+  drawStatusBar("Cardputer Adv Remote", batteryPct, wifiState);
 
   const size_t count = devices.size();
   if (count == 0) {
