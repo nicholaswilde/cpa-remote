@@ -129,7 +129,10 @@ task uam       # Upload and monitor
 task eau       # Erase flash and upload
 task clean     # Clean build artifacts
 task check     # PlatformIO static analysis
+task test      # Run Python + native C++ unit tests
 task uploadfs  # Upload LittleFS data/ directory
+task release   # Validate, bump version.txt, tag, and push release
+task release:summary # Generate categorized GitHub release notes
 ```
 
 `platformio.ini` sets `upload_flags = --no-stub` at `460800` baud for reliable ESP32-S3 USB-Serial/JTAG flashing (note: `task erase` / `task eau` still require the esptool stub).
@@ -141,6 +144,17 @@ task uploadfs  # Upload LittleFS data/ directory
 1. Hold the **G0** button on the Cardputer-Adv.
 2. Connect USB-C (or press **Reset** while holding **G0**).
 3. Release **G0**, then run `task flash`.
+
+### :package: Release Files
+
+Each tagged GitHub release attaches the following assets:
+
+| File | Description |
+| --- | --- |
+| `cpa-remote-<tag>-merged.bin` | Full merged ESP32-S3 binary (`bootloader.bin` + `partitions.bin` + `boot_app0` + `firmware.bin`) for single-file flashing at offset `0x0` via `esptool` / `esp32-web-flasher`, or launching from M5Launcher. |
+| `cpa-remote-<tag>-firmware.bin` | App-only binary for web OTA updates (`/update`) or M5Launcher. Do **not** flash standalone at offset `0x0`. |
+| `cpa-remote-<tag>-m5stack-stamps3.zip` | Complete archive containing `cpa-remote-merged.bin`, `firmware.bin`, `bootloader.bin` (offset `0x0`), `partitions.bin` (offset `0x8000`), `README.md`, `LICENSE`, and `version.txt` for archival or multi-file flashing. |
+| `SHA256SUMS.txt` | SHA-256 checksums for verifying downloaded assets (`sha256sum -c SHA256SUMS.txt`). |
 
 ### :rocket: M5Launcher / ESP32 Web Flasher
 

@@ -15,7 +15,9 @@ cpa-remote/
 │   ├── rules/                  # Global rule symlinks + cpa-remote-rules.md
 │   ├── skills/                 # Repo-specific agent skills
 │   └── skills_catalog.md       # Skills index table
-├── .github/workflows/ci.yaml   # PlatformIO build + merged binary + tag release
+├── .github/workflows/
+│   ├── ci.yaml                 # Branch/PR build + unit tests
+│   └── release.yaml            # Tag build, SHA256SUMS, zip & draft GitHub release
 ├── examples/
 │   ├── cpa-remote.json         # Sample JSON config (Apple TV, hybrid BLE, LG TV)
 │   └── remotes/lg_tv.ir        # Sample Flipper .ir file with key: overrides
@@ -36,7 +38,9 @@ cpa-remote/
 │   └── wifi_portal_html.h      # Catppuccin Mocha PROGMEM HTML/CSS/JS portal templates
 ├── scripts/
 │   ├── ir_to_json.py           # Converts Flipper .ir files into cpa-remote JSON config
-│   └── merge_firmware.py       # Injects FW_VERSION + runs esptool merge_bin
+│   ├── merge_firmware.py       # Injects FW_VERSION + runs esptool merge_bin
+│   ├── release.sh              # Pre-release check, version bump, tag & atomic push
+│   └── release_summary.py      # Categorized GitHub release notes generator
 ├── src/
 │   ├── app_prefs.cpp           # NVS-backed sound toggle, display/radio prefs, IR RX pin & last device
 │   ├── ble_remote.cpp          # NimBLE HID Keyboard implementation (isolated headers)

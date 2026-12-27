@@ -77,6 +77,16 @@ tasks:
       - task: test:py
       - task: test:native
 
+  release:
+    desc: Validate, bump version.txt, tag, and push release atomically
+    cmds:
+      - bash scripts/release.sh {{.CLI_ARGS}}
+
+  release:summary:
+    desc: Generate categorized GitHub release notes from git log
+    cmds:
+      - uv run scripts/release_summary.py {{.CLI_ARGS}}
+
   default:
     cmds:
       - task -l
