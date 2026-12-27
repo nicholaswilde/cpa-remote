@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "config.h"
+#include "power_policy.h"
 
 namespace {
 
@@ -433,7 +434,8 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
   canvas.pushSprite(0, 0);
 }
 
-void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct, bool soundEnabled) {
+void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
+                    const AppPrefs& prefs, bool bleConnected) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Settings", batteryPct, wifi.state);
 
@@ -476,6 +478,33 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct, b
   const char* forgetVal = wifi.hasCredentials ? "Saved" : "None";
   const uint16_t forgetColor = wifi.hasCredentials ? Theme::WIFI_ERROR : Theme::WIFI_OFF;
 
+  char wifiToBuf[8];
+  formatTimeoutLabel(prefs.wifiTimeoutSec, wifiToBuf, sizeof(wifiToBuf));
+  const uint16_t wifiToColor = prefs.wifiTimeoutSec > 0 ? Theme::ACCENT_WIFI : Theme::SUBTEXT;
+
+  const char* bleVal = "OFF";
+  uint16_t bleColor = Theme::SUBTEXT;
+  if (prefs.bleEnabled) {
+    if (bleConnected) {
+      bleVal = "ON (Conn)";
+      bleColor = Theme::BATTERY_OK;
+    } else {
+      bleVal = "ON (Auto)";
+      bleColor = Theme::ACCENT_BLE;
+    }
+  }
+
+  char brightBuf[8];
+  formatBrightnessLabel(prefs.brightness, brightBuf, sizeof(brightBuf));
+
+  char dimBuf[8];
+  formatTimeoutLabel(prefs.dimTimeoutSec, dimBuf, sizeof(dimBuf));
+  const uint16_t dimColor = prefs.dimTimeoutSec > 0 ? Theme::ACCENT_SETTINGS : Theme::SUBTEXT;
+
+  char offBuf[8];
+  formatTimeoutLabel(prefs.offTimeoutSec, offBuf, sizeof(offBuf));
+  const uint16_t offColor = prefs.offTimeoutSec > 0 ? Theme::ACCENT_SETTINGS : Theme::SUBTEXT;
+
   struct SettingsRow {
     const char* label;
     const char* value;
@@ -483,12 +512,20 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct, b
   };
   const SettingsRow rows[] = {
       {"Wi-Fi", wifiVal, wifiColor},
+      {"Wi-Fi Timeout", wifiToBuf, wifiToColor},
       {"Manual Wi-Fi", "SSID/Pass >", Theme::SUBTEXT},
       {"Start AP Portal", apVal, apColor},
       {"Wi-Fi Status", statusVal, statusColor},
       {"Forget Wi-Fi", forgetVal, forgetColor},
-      {"Sound", soundEnabled ? "ON" : "OFF", soundEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT},
+      {"BLE Radio", bleVal, bleColor},
+      {"Brightness", brightBuf, Theme::ACCENT_SETTINGS},
+      {"Auto-Dim", dimBuf, dimColor},
+      {"Screen Off", offBuf, offColor},
+      {"Sound", prefs.soundEnabled ? "ON" : "OFF",
+       prefs.soundEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT},
   };
+  static_assert(sizeof(rows) / sizeof(rows[0]) == SETTINGS_ITEM_COUNT,
+                "Settings rows must match SettingsItem enum");
 
   constexpr int16_t rowX = 8;
   constexpr int16_t rowW = SCREEN_WIDTH - 16;
@@ -544,7 +581,7 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct, b
 
   canvas.setTextDatum(bottom_center);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
-  canvas.drawString(";/. Move | Ent Select | `:Back", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+  canvas.drawString(";/. Nav | ,/ Ent Edit | `:Back", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
 
   canvas.pushSprite(0, 0);
 }

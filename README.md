@@ -8,7 +8,7 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack C
 - Horizontal card launcher inspired by `M5Cardputer-UserDemo` (`,` / `/` move, `Enter` open, `` ` `` returns).
 - **Hybrid BLE Remote (`BLE + LG IR`)**: Pairs over Bluetooth LE (`NimBLE`) as `cpa-remote` for Apple TV navigation, media controls, and full QWERTY typing (`Tab` toggles `NAV` / `TYPE`), while sending LG TV IR (`=`, `-`, `m`, `p`) for volume, mute, and power.
 - Multi-protocol IR dispatch (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `RAW`) on built-in IR LED (**GPIO 44**, 38 kHz), with hold-to-repeat (`=`/`-`, `; . , /`).
-- Toggleable speaker click/error tones in **Settings** and automatic resume of the last opened device (or JSON `default_device`) on boot.
+- Toggleable speaker click/error tones in **Settings**, display brightness / auto-dim / screen-off timeouts, BLE radio toggle (advertising pauses off BLE cards), Wi-Fi idle auto-off timeout, and automatic resume of the last opened device (or JSON `default_device`) on boot.
 - Pre-configured **Apple TV** (IR NEC Pair ID `0xC5`), **BLE Remote** (`BLE + LG IR`), and **LG TV** (IR NEC) profiles as built-in defaults.
 - **User-Editable Config**: Loads `/cpa-remote.json` and Flipper-IRDB `/remotes/*.ir` files (with optional `key:` overrides) from **microSD** or **LittleFS** fallback.
 - **Custom Wi-Fi Manager**: Battery-friendly auto-connect-if-saved / AP-on-demand setup (`cpa-remote-XXXX`), Catppuccin Mocha captive portal (`http://192.168.4.1`), STA dashboard (`http://cpa-remote.local`), web OTA firmware updates (`/update`), and Improv Wi-Fi serial provisioning.
@@ -73,7 +73,7 @@ In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text dir
 
 ## :signal_strength: Wi-Fi Manager
 
-Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, or toggle **Sound** feedback **ON/OFF** (or press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery.
+Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, configure **Wi-Fi Timeout** (`Off`, `3m`, `5m`, `10m`, `15m`), enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, toggle **BLE Radio** (`ON (Auto)` / `OFF`; advertising stops when leaving a BLE remote card), adjust **Brightness** (`10%`–`100%`), **Auto-Dim** (`Off`, `15s`, `30s`, `1m`, `2m`), **Screen Off** (`Off`, `30s`, `1m`, `2m`, `5m`), or toggle **Sound** feedback **ON/OFF** (use `;` / `.` to navigate and `,` / `/` or `Enter` to adjust; press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery. When display sleep is active, the first keypress wakes the screen cleanly without firing a command; pressing a key while dimmed wakes and passes through.
 
 ### Manual Wi-Fi Entry (`Settings → Manual Wi-Fi`)
 

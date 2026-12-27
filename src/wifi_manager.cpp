@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "config.h"
+#include "power_policy.h"
 #include "wifi_portal_html.h"
 
 namespace {
@@ -126,6 +127,11 @@ struct WifiManager::Impl {
   String pendingPassword;
   uint32_t lastReconnectAttempt = 0;
   uint32_t connectionStartTime = 0;
+  uint16_t idleTimeoutSec = WIFI_TIMEOUT_DEFAULT_SEC;
+  uint32_t lastActivityMs = 0;
+  bool otaInProgress = false;
+
+  void touchActivity() { lastActivityMs = millis(); }
 
   DNSServer* dnsServer = nullptr;
   WebServer* webServer = nullptr;
@@ -249,6 +255,7 @@ struct WifiManager::Impl {
     WiFi.begin(ssid.c_str(), password.c_str());
     state = WifiState::CONNECTING;
     connectionStartTime = millis();
+    touchActivity();
     Serial.printf("[WiFi] Connecting to %s...\n", ssid.c_str());
   }
 
@@ -356,6 +363,7 @@ struct WifiManager::Impl {
     }
 
     webServer->on("/update", HTTP_GET, [this]() {
+      touchActivity();
       String html = FPSTR(WIFI_OTA_HTML);
       html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
       webServer->send(200, "text/html", html);
@@ -364,6 +372,8 @@ struct WifiManager::Impl {
     webServer->on(
         "/update", HTTP_POST,
         [this]() {
+          otaInProgress = false;
+          touchActivity();
           webServer->sendHeader("Connection", "close");
           if (Update.hasError()) {
             webServer->send(500, "text/plain", String(Update.errorString()));
@@ -376,7 +386,9 @@ struct WifiManager::Impl {
         },
         [this]() {
           HTTPUpload& upload = webServer->upload();
+          touchActivity();
           if (upload.status == UPLOAD_FILE_START) {
+            otaInProgress = true;
             Serial.printf("[OTA] Update start: %s\n", upload.filename.c_str());
             if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
               Update.printError(Serial);
@@ -386,16 +398,21 @@ struct WifiManager::Impl {
               Update.printError(Serial);
             }
           } else if (upload.status == UPLOAD_FILE_END) {
+            otaInProgress = false;
             if (Update.end(true)) {
               Serial.printf("[OTA] Update success: %u bytes. Rebooting...\n", upload.totalSize);
             } else {
               Update.printError(Serial);
             }
+          } else if (upload.status == UPLOAD_FILE_ABORTED) {
+            otaInProgress = false;
+            Serial.println("[OTA] Update aborted");
           }
         });
   }
 
   void handlePortalRoot() {
+    touchActivity();
     const int16_t scanStatus = WiFi.scanComplete();
     if (scanStatus >= 0) {
       buildNetworksHtml(scanStatus);
@@ -423,6 +440,7 @@ struct WifiManager::Impl {
   }
 
   void handlePortalSave() {
+    touchActivity();
     String newSsid = webServer->arg("ssid");
     String newPass = webServer->arg("pass");
     String newHost = webServer->arg("hostname");
@@ -448,6 +466,7 @@ struct WifiManager::Impl {
   }
 
   void handleDashboard() {
+    touchActivity();
     String html = FPSTR(WIFI_DASHBOARD_HTML);
     html.replace("%FW_VERSION%", FW_VERSION);
     html.replace("%SSID%", htmlEscape(WiFi.SSID()));
@@ -462,6 +481,7 @@ struct WifiManager::Impl {
   }
 
   void handleWifiSettings() {
+    touchActivity();
     String html = FPSTR(WIFI_SETTINGS_HTML);
     html.replace("%SSID%", htmlEscape(ssid));
     html.replace("%HOSTNAME%", htmlEscape(hostname));
@@ -470,6 +490,7 @@ struct WifiManager::Impl {
   }
 
   void handleWifiSettingsSave() {
+    touchActivity();
     String newSsid = webServer->arg("ssid");
     String newPass = webServer->arg("pass");
     String newHost = webServer->arg("hostname");
@@ -517,6 +538,7 @@ struct WifiManager::Impl {
   }
 
   void handleApiStatus() {
+    touchActivity();
     JsonDocument doc;
     doc["version"] = FW_VERSION;
     doc["state"] = stateToString(state);
@@ -528,6 +550,7 @@ struct WifiManager::Impl {
     doc["hostname"] = hostname;
     doc["ap_ssid"] = apSsid;
     doc["config_source"] = configSource.length() > 0 ? configSource : String("Built-in");
+    doc["idle_timeout_s"] = idleTimeoutSec;
 
     String body;
     serializeJson(doc, body);
@@ -540,6 +563,7 @@ struct WifiManager::Impl {
     state = WifiState::AP_MODE;
     manualApMode = manual;
     lastReconnectAttempt = millis();
+    touchActivity();
 
     Serial.printf("[WiFi] Entering AP Mode. SSID: %s\n", apSsid.c_str());
 
@@ -571,6 +595,7 @@ struct WifiManager::Impl {
 
     webServer->on("/", HTTP_GET, [this]() { handlePortalRoot(); });
     webServer->on("/scan", HTTP_GET, [this]() {
+      touchActivity();
       WiFi.scanNetworks(true, false, false, 150);
       String html = FPSTR(WIFI_SCANNING_HTML);
       webServer->send(200, "text/html", html);
@@ -578,6 +603,7 @@ struct WifiManager::Impl {
     webServer->on("/save", HTTP_POST, [this]() { handlePortalSave(); });
     registerOtaRoutes();
     webServer->onNotFound([this]() {
+      touchActivity();
       webServer->sendHeader("Location", "http://192.168.4.1/", true);
       webServer->send(302, "text/plain", "");
     });
@@ -588,6 +614,7 @@ struct WifiManager::Impl {
 
   void startStaWebServer() {
     stopServers();
+    touchActivity();
     webServer = new WebServer(HTTP_PORT);
     startMdns();
 
@@ -597,10 +624,12 @@ struct WifiManager::Impl {
     webServer->on("/api/status", HTTP_GET, [this]() { handleApiStatus(); });
 
     webServer->on("/reboot_ap", HTTP_GET, [this]() {
+      touchActivity();
       webServer->sendHeader("Location", "/", true);
       webServer->send(302, "text/plain", "");
     });
     webServer->on("/reboot_ap", HTTP_POST, [this]() {
+      touchActivity();
       setForceApFlag(true);
       sendActionResult(
           "#cba6f7", "Rebooting to AP Setup Mode",
@@ -610,10 +639,12 @@ struct WifiManager::Impl {
     });
 
     webServer->on("/reset", HTTP_GET, [this]() {
+      touchActivity();
       webServer->sendHeader("Location", "/", true);
       webServer->send(302, "text/plain", "");
     });
     webServer->on("/reset", HTTP_POST, [this]() {
+      touchActivity();
       sendActionResult(
           "#f38ba8", "Wi-Fi Credentials Cleared",
           "Saved Wi-Fi credentials have been erased. The device is restarting in AP setup mode.");
@@ -630,6 +661,7 @@ struct WifiManager::Impl {
   }
 
   void stopWifi() {
+    otaInProgress = false;
     clearPendingManual();
     stopServers();
     manualApMode = false;
@@ -699,6 +731,7 @@ void WifiManager::update() {
     WiFi.setAutoReconnect(true);
     impl_->state = WifiState::CONNECTED;
     impl_->hasConnectedOnce = true;
+    impl_->touchActivity();
     impl_->startStaWebServer();
     Serial.printf("[WiFi] Improv connected! IP: %s\n", WiFi.localIP().toString().c_str());
     return;
@@ -706,6 +739,15 @@ void WifiManager::update() {
 
   const wl_status_t status = WiFi.status();
   const uint32_t now = millis();
+
+  if (!impl_->otaInProgress && !impl_->pendingManualConnect &&
+      (impl_->state == WifiState::CONNECTED || impl_->state == WifiState::AP_MODE ||
+       impl_->state == WifiState::DISCONNECTED) &&
+      isIdleTimeoutExpired(now, impl_->lastActivityMs, impl_->idleTimeoutSec)) {
+    Serial.println("[WiFi] Idle timeout reached; turning radio off");
+    impl_->stopWifi();
+    return;
+  }
 
   switch (impl_->state) {
     case WifiState::IDLE:
@@ -827,6 +869,7 @@ void WifiManager::connectManual(const char* newSsid, const char* newPass) {
 
   impl_->state = WifiState::CONNECTING;
   impl_->connectionStartTime = millis();
+  impl_->touchActivity();
   Serial.printf("[WiFi] Manual connecting to %s...\n", impl_->pendingSsid.c_str());
 }
 
@@ -848,6 +891,19 @@ void WifiManager::stopWifi() {
 
 void WifiManager::forgetCredentials() {
   impl_->forgetCredentials();
+}
+
+void WifiManager::setIdleTimeoutSec(uint16_t seconds) {
+  impl_->idleTimeoutSec = sanitizeWifiTimeout(seconds);
+  impl_->touchActivity();
+}
+
+uint16_t WifiManager::getIdleTimeoutSec() const {
+  return impl_->idleTimeoutSec;
+}
+
+void WifiManager::touchActivity() {
+  impl_->touchActivity();
 }
 
 WifiState WifiManager::getState() const {

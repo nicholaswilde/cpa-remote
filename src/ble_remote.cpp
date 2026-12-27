@@ -11,6 +11,8 @@ namespace {
 
 BleKeyboard bleKeyboard(BLE_DEVICE_NAME, BLE_MANUFACTURER, 100);
 bool started = false;
+bool radioEnabled = true;
+bool advertisingAllowed = false;
 
 uint8_t clampBattery(int batteryPct) {
   if (batteryPct < 0) {
@@ -44,19 +46,20 @@ bool sendMediaWithLabel(const MediaKeyReport key, const char* label, char* label
 }  // namespace
 
 void bleInit(int batteryPct, const char* deviceName) {
-  if (started) {
+  radioEnabled = true;
+  if (!started) {
+    if (deviceName != nullptr && deviceName[0] != '\0') {
+      bleKeyboard.setName(deviceName);
+    }
+    bleKeyboard.setBatteryLevel(clampBattery(batteryPct));
+    bleKeyboard.begin();
+    // Bonding + Secure Connections (Just Works) required by Apple TV / tvOS.
+    NimBLEDevice::setSecurityAuth(true, false, true);
+    started = true;
+  } else {
     bleSetBatteryLevel(batteryPct);
-    return;
   }
-
-  if (deviceName != nullptr && deviceName[0] != '\0') {
-    bleKeyboard.setName(deviceName);
-  }
-  bleKeyboard.setBatteryLevel(clampBattery(batteryPct));
-  bleKeyboard.begin();
-  // Bonding + Secure Connections (Just Works) required by Apple TV / tvOS.
-  NimBLEDevice::setSecurityAuth(true, false, true);
-  started = true;
+  bleSetAdvertising(true);
 }
 
 bool bleIsStarted() {
@@ -64,7 +67,58 @@ bool bleIsStarted() {
 }
 
 bool bleIsConnected() {
-  return started && bleKeyboard.isConnected();
+  return started && radioEnabled && bleKeyboard.isConnected();
+}
+
+bool bleIsAdvertising() {
+  if (!started) {
+    return false;
+  }
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  return adv != nullptr && adv->isAdvertising();
+}
+
+void bleSetAdvertising(bool allowed) {
+  advertisingAllowed = allowed && radioEnabled;
+  if (!started) {
+    return;
+  }
+
+  NimBLEServer* server = NimBLEDevice::getServer();
+  if (server != nullptr) {
+    server->advertiseOnDisconnect(advertisingAllowed);
+  }
+
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  if (advertisingAllowed) {
+    if (!bleKeyboard.isConnected() && adv != nullptr && !adv->isAdvertising()) {
+      NimBLEDevice::startAdvertising();
+    }
+  } else if (adv != nullptr && adv->isAdvertising()) {
+    NimBLEDevice::stopAdvertising();
+  }
+}
+
+void bleDisable() {
+  radioEnabled = false;
+  advertisingAllowed = false;
+  if (!started) {
+    return;
+  }
+
+  NimBLEServer* server = NimBLEDevice::getServer();
+  if (server != nullptr) {
+    server->advertiseOnDisconnect(false);
+    const auto peers = server->getPeerDevices();
+    for (uint16_t connId : peers) {
+      server->disconnect(connId);
+    }
+  }
+
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  if (adv != nullptr && adv->isAdvertising()) {
+    NimBLEDevice::stopAdvertising();
+  }
 }
 
 void bleSetBatteryLevel(int batteryPct) {
@@ -87,7 +141,9 @@ void bleClearBonds() {
   }
 
   NimBLEDevice::deleteAllBonds();
-  NimBLEDevice::startAdvertising();
+  if (radioEnabled && advertisingAllowed) {
+    NimBLEDevice::startAdvertising();
+  }
 }
 
 bool bleSendNavKey(char key, char* labelOut, size_t labelLen) {

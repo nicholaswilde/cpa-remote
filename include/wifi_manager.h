@@ -41,6 +41,9 @@ class WifiManager {
   void cancelManualConnect();
   void stopWifi();
   void forgetCredentials();
+  void setIdleTimeoutSec(uint16_t seconds);
+  uint16_t getIdleTimeoutSec() const;
+  void touchActivity();
 
   void getSavedCredentials(std::string& ssidOut, std::string& passOut) const;
   WifiState getState() const;

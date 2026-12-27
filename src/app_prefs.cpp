@@ -10,6 +10,11 @@ AppPrefs loadAppPrefs() {
   if (prefs.begin(APP_NVS_NAMESPACE, true)) {
     out.soundEnabled = prefs.getBool("sound", true);
     out.lastDevice = prefs.getString("last_dev", "").c_str();
+    out.brightness = sanitizeBrightness(prefs.getUChar("bright", BRIGHTNESS_DEFAULT));
+    out.dimTimeoutSec = sanitizeDimTimeout(prefs.getUShort("dim_s", DIM_TIMEOUT_DEFAULT_SEC));
+    out.offTimeoutSec = sanitizeOffTimeout(prefs.getUShort("off_s", OFF_TIMEOUT_DEFAULT_SEC));
+    out.bleEnabled = prefs.getBool("ble_en", BLE_DEFAULT_ENABLED);
+    out.wifiTimeoutSec = sanitizeWifiTimeout(prefs.getUShort("wifi_to", WIFI_TIMEOUT_DEFAULT_SEC));
     prefs.end();
   }
   return out;
@@ -27,6 +32,46 @@ void saveLastDevice(const std::string& deviceName) {
   Preferences prefs;
   if (prefs.begin(APP_NVS_NAMESPACE, false)) {
     prefs.putString("last_dev", deviceName.c_str());
+    prefs.end();
+  }
+}
+
+void saveBrightness(uint8_t brightness) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putUChar("bright", sanitizeBrightness(brightness));
+    prefs.end();
+  }
+}
+
+void saveDimTimeoutSec(uint16_t seconds) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putUShort("dim_s", sanitizeDimTimeout(seconds));
+    prefs.end();
+  }
+}
+
+void saveOffTimeoutSec(uint16_t seconds) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putUShort("off_s", sanitizeOffTimeout(seconds));
+    prefs.end();
+  }
+}
+
+void saveBleEnabled(bool enabled) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putBool("ble_en", enabled);
+    prefs.end();
+  }
+}
+
+void saveWifiTimeoutSec(uint16_t seconds) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putUShort("wifi_to", sanitizeWifiTimeout(seconds));
     prefs.end();
   }
 }

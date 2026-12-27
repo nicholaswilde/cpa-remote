@@ -20,13 +20,14 @@ cpa-remote/
 │   ├── cpa-remote.json         # Sample JSON config (Apple TV, hybrid BLE, LG TV)
 │   └── remotes/lg_tv.ir        # Sample Flipper .ir file with key: overrides
 ├── include/
-│   ├── app_prefs.h             # Isolated NVS app preferences API (sound, last device)
+│   ├── app_prefs.h             # Isolated NVS app preferences API (sound, display, radio, last device)
 │   ├── ble_remote.h            # Isolated BLE HID Keyboard API (no BleKeyboard.h leak)
 │   ├── config.h                # Pins (IR GPIO 44, SD SPI), display constants, theme
 │   ├── config_loader.h         # Runtime JSON + Flipper .ir config loader API
 │   ├── ir_types.h              # IrProtocol, IrCommand, DeviceMode, Device types
 │   ├── devices.h               # Built-in default device builder declarations
-│   ├── ui.h                    # UI declarations
+│   ├── power_policy.h          # Pure C++17 display/radio power presets, timers & label formatters
+│   ├── ui.h                    # UI declarations and SettingsItem enum
 │   ├── wifi_manager.h          # Isolated custom Wi-Fi manager API (no WiFi/WebServer leak)
 │   └── wifi_portal_html.h      # Catppuccin Mocha PROGMEM HTML/CSS/JS portal templates
 ├── scripts/
@@ -40,7 +41,8 @@ cpa-remote/
 │   ├── ui.cpp                  # 240x135 M5Canvas sprite renderer
 │   └── wifi_manager.cpp        # Captive portal, STA dashboard, OTA /update, Improv serial
 ├── test/
-│   └── test_config_loader/     # PlatformIO native Unity tests for config_loader
+│   ├── test_config_loader/     # PlatformIO native Unity tests for config_loader
+│   └── test_power_policy/      # PlatformIO native Unity tests for power_policy
 ├── tests/
 │   └── test_ir_to_json.py      # pytest suite for scripts/ir_to_json.py
 ├── Taskfile.yml                # go-task build/flash/monitor/merge/clean workflows
@@ -53,9 +55,9 @@ cpa-remote/
 - **Board**: `m5stack-stamps3` (ESP32-S3), `espressif32@6.9.0`, Arduino framework.
 - **IR Emitter**: GPIO `44` (38 kHz) via `crankyoldgit/IRremoteESP8266` (`IRsend.h`).
 - **Config Storage**: microSD SPI (`SCK=40, MISO=39, MOSI=14, CS=12`) → LittleFS (`formatOnFail=false`) → built-in defaults; parses `/cpa-remote.json` (`bblanchon/ArduinoJson@^7.3.0`) and Flipper `/remotes/*.ir` (no C++ exceptions `-fno-exceptions`).
-- **BLE HID Keyboard**: `h2zero/NimBLE-Arduino@^1.4.2` + `t-vk/ESP32 BLE Keyboard@^0.3.2` (`-D USE_NIMBLE`); isolate `<BleKeyboard.h>` / `<NimBLEDevice.h>` inside `src/ble_remote.cpp` only to avoid `KEY_*` collisions with `M5Cardputer`.
-- **Wi-Fi Manager**: Custom NVS-backed (`Preferences`), AP-on-demand (`cpa-remote-XXXX`, DNS captive portal on `192.168.4.1`), STA dashboard (`http://cpa-remote.local` via `ESPmDNS`), Catppuccin Mocha web OTA (`/update` via `Update`), and Improv Wi-Fi serial provisioning (`jnthas/Improv WiFi Library@^0.0.4`, `CF_ESP32_S3`). Isolate `<WiFi.h>`, `<WebServer.h>`, `<DNSServer.h>`, `<ESPmDNS.h>`, `<Preferences.h>`, `<Update.h>`, and `<ImprovWiFiLibrary.h>` inside `src/wifi_manager.cpp` only; derive AP MAC suffix via `esp_efuse_mac_get_default`.
-- **Display**: `240x135`, rotation `0` (`M5GFX@0.3.x` applies `offset_rotation = 1`), single 16-bit `M5Canvas` sprite pushed with `pushSprite(0, 0)`.
+- **BLE HID Keyboard**: `h2zero/NimBLE-Arduino@^1.4.2` + `t-vk/ESP32 BLE Keyboard@^0.3.2` (`-D USE_NIMBLE`); isolate `<BleKeyboard.h>` / `<NimBLEDevice.h>` inside `src/ble_remote.cpp` only to avoid `KEY_*` collisions with `M5Cardputer`. Manage radio lifecycle via `advertiseOnDisconnect(false)`, peer `disconnect()`, and `stopAdvertising()` (never `NimBLEDevice::deinit()` since `BleKeyboard::end()` is a no-op holding raw pointers).
+- **Wi-Fi Manager**: Custom NVS-backed (`Preferences`), AP-on-demand (`cpa-remote-XXXX`, DNS captive portal on `192.168.4.1`), STA dashboard (`http://cpa-remote.local` via `ESPmDNS`), Catppuccin Mocha web OTA (`/update` via `Update`), and Improv Wi-Fi serial provisioning (`jnthas/Improv WiFi Library@^0.0.4`, `CF_ESP32_S3`). Isolate `<WiFi.h>`, `<WebServer.h>`, `<DNSServer.h>`, `<ESPmDNS.h>`, `<Preferences.h>`, `<Update.h>`, and `<ImprovWiFiLibrary.h>` inside `src/wifi_manager.cpp` only; derive AP MAC suffix via `esp_efuse_mac_get_default`. Idle auto-off timeout pauses during active OTA uploads and manual connect attempts; web requests and on-device Wi-Fi screens refresh activity.
+- **Display**: `240x135`, rotation `0` (`M5GFX@0.3.x` applies `offset_rotation = 1`), single 16-bit `M5Canvas` sprite pushed with `pushSprite(0, 0)`. Supports NVS-persisted brightness presets, idle auto-dim, and `sleep()`/`wakeup()` screen-off (re-applies active brightness after `wakeup()`).
 - **Keyboard**: Cardputer-Adv TCA8418 I2C expander (auto-selected by `M5Cardputer@1.1.1` when `M5.getBoard() == board_M5CardputerADV`).
   - `status.space` duplicates `' '` in `status.word` — handle printable chars (including `' '`) from `status.word` only.
   - `KeysState` has no `esc` field in `M5Cardputer@1.1.1`; check `` '`' `` and `0x1B` to return from remote view.

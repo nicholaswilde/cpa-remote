@@ -10,6 +10,7 @@
 #include "config.h"
 #include "config_loader.h"
 #include "ir_types.h"
+#include "power_policy.h"
 #include "ui.h"
 #include "wifi_manager.h"
 
@@ -24,7 +25,6 @@ enum class ScreenState {
 };
 
 constexpr size_t COMMANDS_PER_PAGE = 8;
-constexpr size_t SETTINGS_ITEM_COUNT = 6;
 constexpr uint32_t CURSOR_BLINK_INTERVAL_MS = 500;
 constexpr size_t WIFI_SSID_MAX_LEN = 32;
 constexpr size_t WIFI_PASS_MAX_LEN = 64;
@@ -68,18 +68,45 @@ uint32_t lastBatteryPollMs = 0;
 char statusText[40] = "Ready";
 bool bleTypeMode = false;
 bool lastBleConnected = false;
-bool soundEnabled = true;
+AppPrefs appPrefs;
+DisplayPowerState displayPowerState = DisplayPowerState::ACTIVE;
+uint32_t lastActivityMs = 0;
+bool screenDirty = false;
 KeyRepeatState keyRepeat;
 
 void playClickTone() {
-  if (soundEnabled) {
+  if (appPrefs.soundEnabled) {
     M5Cardputer.Speaker.tone(AUDIO_CLICK_FREQ_HZ, AUDIO_CLICK_DURATION_MS);
   }
 }
 
 void playErrorTone() {
-  if (soundEnabled) {
+  if (appPrefs.soundEnabled) {
     M5Cardputer.Speaker.tone(AUDIO_ERROR_FREQ_HZ, AUDIO_ERROR_DURATION_MS);
+  }
+}
+
+void renderCurrentScreen();
+
+void applyDisplayPower(DisplayPowerState target) {
+  if (target == displayPowerState) {
+    return;
+  }
+  const DisplayPowerState previous = displayPowerState;
+  displayPowerState = target;
+  if (target == DisplayPowerState::OFF) {
+    M5Cardputer.Display.sleep();
+  } else if (target == DisplayPowerState::DIMMED) {
+    M5Cardputer.Display.setBrightness(computeDimBrightness(appPrefs.brightness));
+  } else {
+    if (previous == DisplayPowerState::OFF) {
+      M5Cardputer.Display.wakeup();
+      if (screenDirty) {
+        screenDirty = false;
+        renderCurrentScreen();
+      }
+    }
+    M5Cardputer.Display.setBrightness(appPrefs.brightness);
   }
 }
 
@@ -101,13 +128,18 @@ void openManualWifi() {
 }
 
 void renderCurrentScreen() {
+  if (displayPowerState == DisplayPowerState::OFF) {
+    screenDirty = true;
+    return;
+  }
   const WifiState wifiState = wifiManager.getState();
   if (currentScreen == ScreenState::WIFI_MANUAL) {
     uiDrawWifiManual(wifiManual, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::WIFI) {
     uiDrawWifiScreen(wifiManager.getSnapshot(), batteryPct);
   } else if (currentScreen == ScreenState::SETTINGS) {
-    uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, soundEnabled);
+    uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, appPrefs,
+                   bleIsConnected());
   } else if (currentScreen == ScreenState::LAUNCHER) {
     uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
                    configSourceLabel(appConfig.source), wifiState);
@@ -209,6 +241,15 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
       }
     }
 
+    if (!appPrefs.bleEnabled) {
+      if (!isRepeat) {
+        snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
+        playErrorTone();
+        renderCurrentScreen();
+      }
+      return false;
+    }
+
     if (!bleIsConnected()) {
       if (!isRepeat) {
         setPairPrompt();
@@ -250,13 +291,18 @@ void openSelectedRemote(bool persistToNvs) {
     saveLastDevice(appConfig.devices[selectedDevice].name);
   }
   if (appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
-    bleInit(batteryPct, appConfig.bleDeviceName.c_str());
     bleTypeMode = false;
-    lastBleConnected = bleIsConnected();
-    if (lastBleConnected) {
-      snprintf(statusText, sizeof(statusText), "BLE Connected");
+    if (!appPrefs.bleEnabled) {
+      lastBleConnected = false;
+      snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
     } else {
-      setPairPrompt();
+      bleInit(batteryPct, appConfig.bleDeviceName.c_str());
+      lastBleConnected = bleIsConnected();
+      if (lastBleConnected) {
+        snprintf(statusText, sizeof(statusText), "BLE Connected");
+      } else {
+        setPairPrompt();
+      }
     }
   } else {
     snprintf(statusText, sizeof(statusText), "Ready");
@@ -375,39 +421,101 @@ void handleKey(char key, bool fnHeld) {
         ++selectedSetting;
         renderCurrentScreen();
       }
-    } else if (key == '\n' || key == ' ') {
-      if (selectedSetting == 0) {
-        if (wifiManager.getState() == WifiState::IDLE) {
-          if (wifiManager.getSnapshot().hasCredentials) {
-            wifiManager.reconnect();
-          } else {
-            wifiManager.startAPMode(true);
+    } else if (key == '\n' || key == ' ' || key == ',' || key == '/') {
+      const bool isConfirm = (key == '\n' || key == ' ');
+      const int delta = (key == ',') ? -1 : 1;
+      const SettingsItem item = static_cast<SettingsItem>(selectedSetting);
+      bool handled = false;
+      switch (item) {
+        case SettingsItem::WIFI:
+          if (isConfirm) {
+            if (wifiManager.getState() == WifiState::IDLE) {
+              if (wifiManager.getSnapshot().hasCredentials) {
+                wifiManager.reconnect();
+              } else {
+                wifiManager.startAPMode(true);
+              }
+            } else {
+              wifiManager.stopWifi();
+            }
+            lastWifiState = wifiManager.getState();
+            handled = true;
           }
-        } else {
-          wifiManager.stopWifi();
-        }
-        lastWifiState = wifiManager.getState();
-      } else if (selectedSetting == 1) {
-        openManualWifi();
-      } else if (selectedSetting == 2) {
-        wifiManager.startAPMode(true);
-        lastWifiState = wifiManager.getState();
-        wifiReturnScreen = ScreenState::SETTINGS;
-        currentScreen = ScreenState::WIFI;
-      } else if (selectedSetting == 3) {
-        wifiReturnScreen = ScreenState::SETTINGS;
-        currentScreen = ScreenState::WIFI;
-      } else if (selectedSetting == 4) {
-        wifiManager.forgetCredentials();
-        lastWifiState = wifiManager.getState();
-      } else if (selectedSetting == 5) {
-        soundEnabled = !soundEnabled;
-        saveSoundEnabled(soundEnabled);
-        if (soundEnabled) {
-          playClickTone();
-        }
+          break;
+        case SettingsItem::WIFI_TIMEOUT:
+          appPrefs.wifiTimeoutSec = cycleWifiTimeout(appPrefs.wifiTimeoutSec, delta);
+          saveWifiTimeoutSec(appPrefs.wifiTimeoutSec);
+          wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
+          handled = true;
+          break;
+        case SettingsItem::MANUAL_WIFI:
+          if (isConfirm) {
+            openManualWifi();
+            handled = true;
+          }
+          break;
+        case SettingsItem::START_AP:
+          if (isConfirm) {
+            wifiManager.startAPMode(true);
+            lastWifiState = wifiManager.getState();
+            wifiReturnScreen = ScreenState::SETTINGS;
+            currentScreen = ScreenState::WIFI;
+            handled = true;
+          }
+          break;
+        case SettingsItem::WIFI_STATUS:
+          if (isConfirm) {
+            wifiReturnScreen = ScreenState::SETTINGS;
+            currentScreen = ScreenState::WIFI;
+            handled = true;
+          }
+          break;
+        case SettingsItem::FORGET_WIFI:
+          if (isConfirm) {
+            wifiManager.forgetCredentials();
+            lastWifiState = wifiManager.getState();
+            handled = true;
+          }
+          break;
+        case SettingsItem::BLE_RADIO:
+          appPrefs.bleEnabled = !appPrefs.bleEnabled;
+          saveBleEnabled(appPrefs.bleEnabled);
+          if (!appPrefs.bleEnabled) {
+            bleDisable();
+            lastBleConnected = false;
+          }
+          handled = true;
+          break;
+        case SettingsItem::BRIGHTNESS:
+          appPrefs.brightness = cycleBrightness(appPrefs.brightness, delta);
+          saveBrightness(appPrefs.brightness);
+          M5Cardputer.Display.setBrightness(appPrefs.brightness);
+          handled = true;
+          break;
+        case SettingsItem::AUTO_DIM:
+          appPrefs.dimTimeoutSec = cycleDimTimeout(appPrefs.dimTimeoutSec, delta);
+          saveDimTimeoutSec(appPrefs.dimTimeoutSec);
+          handled = true;
+          break;
+        case SettingsItem::SCREEN_OFF:
+          appPrefs.offTimeoutSec = cycleOffTimeout(appPrefs.offTimeoutSec, delta);
+          saveOffTimeoutSec(appPrefs.offTimeoutSec);
+          handled = true;
+          break;
+        case SettingsItem::SOUND:
+          appPrefs.soundEnabled = !appPrefs.soundEnabled;
+          saveSoundEnabled(appPrefs.soundEnabled);
+          if (appPrefs.soundEnabled) {
+            playClickTone();
+          }
+          handled = true;
+          break;
+        case SettingsItem::COUNT:
+          break;
       }
-      renderCurrentScreen();
+      if (handled) {
+        renderCurrentScreen();
+      }
     }
     return;
   }
@@ -450,6 +558,9 @@ void handleKey(char key, bool fnHeld) {
   // Remote screen
   if (key == '`' || key == 0x1B) {
     keyRepeat.reset();
+    if (appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
+      bleSetAdvertising(false);
+    }
     currentScreen = ScreenState::LAUNCHER;
     renderCurrentScreen();
     return;
@@ -481,8 +592,8 @@ void setup() {
   M5Cardputer.Display.setRotation(SCREEN_ROTATION);
   M5Cardputer.Speaker.setVolume(AUDIO_VOLUME);
 
-  const AppPrefs prefs = loadAppPrefs();
-  soundEnabled = prefs.soundEnabled;
+  appPrefs = loadAppPrefs();
+  M5Cardputer.Display.setBrightness(appPrefs.brightness);
 
   appConfig = loadDeviceConfig();
   Device settingsCard;
@@ -493,6 +604,7 @@ void setup() {
   appConfig.devices.push_back(settingsCard);
   irsend.begin();
   uiInit();
+  wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
   wifiManager.begin(configSourceLabel(appConfig.source));
   lastWifiState = wifiManager.getState();
 
@@ -500,12 +612,13 @@ void setup() {
   lastBatteryPollMs = millis();
 
   const StartupSelection startup =
-      resolveStartupDevice(appConfig.devices, prefs.lastDevice, appConfig.defaultDevice);
+      resolveStartupDevice(appConfig.devices, appPrefs.lastDevice, appConfig.defaultDevice);
   selectedDevice = startup.deviceIndex;
   if (startup.openRemote) {
     openSelectedRemote(false);
   }
 
+  lastActivityMs = millis();
   renderCurrentScreen();
 }
 
@@ -529,7 +642,7 @@ void loop() {
     renderCurrentScreen();
   }
 
-  if (currentScreen == ScreenState::WIFI_MANUAL &&
+  if (displayPowerState != DisplayPowerState::OFF && currentScreen == ScreenState::WIFI_MANUAL &&
       (wifiManual.step == WifiManualStep::WAIT_SSID ||
        wifiManual.step == WifiManualStep::WAIT_PASSWORD) &&
       now - lastCursorBlinkMs >= CURSOR_BLINK_INTERVAL_MS) {
@@ -571,10 +684,22 @@ void loop() {
   }
 
   if (M5Cardputer.Keyboard.isChange()) {
+    lastActivityMs = now;
     if (!M5Cardputer.Keyboard.isPressed()) {
       keyRepeat.reset();
     } else {
       keyRepeat.reset();
+      if (currentScreen == ScreenState::WIFI || currentScreen == ScreenState::WIFI_MANUAL) {
+        wifiManager.touchActivity();
+      }
+      if (displayPowerState == DisplayPowerState::OFF) {
+        applyDisplayPower(DisplayPowerState::ACTIVE);
+        delay(wifiManager.isActiveServer() ? 2 : 10);
+        return;
+      }
+      if (displayPowerState == DisplayPowerState::DIMMED) {
+        applyDisplayPower(DisplayPowerState::ACTIVE);
+      }
       const auto status = M5Cardputer.Keyboard.keysState();
 
       if (currentScreen == ScreenState::WIFI_MANUAL) {
@@ -600,6 +725,13 @@ void loop() {
         const Device& activeDevice = appConfig.devices[selectedDevice];
         if (activeDevice.mode == DeviceMode::BLE_KEYBOARD) {
           if (status.tab) {
+            if (!appPrefs.bleEnabled) {
+              snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
+              playErrorTone();
+              renderCurrentScreen();
+              delay(10);
+              return;
+            }
             bleTypeMode = !bleTypeMode;
             if (bleIsConnected()) {
               snprintf(statusText, sizeof(statusText), "%s",
@@ -612,6 +744,13 @@ void loop() {
             return;
           }
           if (status.opt && status.del) {
+            if (!appPrefs.bleEnabled) {
+              snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
+              playErrorTone();
+              renderCurrentScreen();
+              delay(10);
+              return;
+            }
             bleClearBonds();
             lastBleConnected = false;
             snprintf(statusText, sizeof(statusText), "Bonds cleared");
@@ -660,24 +799,30 @@ void loop() {
           appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD && bleTypeMode;
       if (!stillHeld || (isBleType && status.fn != keyRepeat.fnHeld)) {
         keyRepeat.reset();
-      } else if (!keyRepeat.repeating) {
-        if (now - keyRepeat.pressedAtMs >= KEY_REPEAT_DELAY_MS) {
-          keyRepeat.repeating = true;
+      } else {
+        lastActivityMs = now;
+        if (!keyRepeat.repeating) {
+          if (now - keyRepeat.pressedAtMs >= KEY_REPEAT_DELAY_MS) {
+            keyRepeat.repeating = true;
+            keyRepeat.lastRepeatMs = now;
+            if (dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, false)) {
+              keyRepeat.necRepeatArmed = true;
+            } else {
+              keyRepeat.reset();
+            }
+          }
+        } else if (now - keyRepeat.lastRepeatMs >= KEY_REPEAT_INTERVAL_MS) {
           keyRepeat.lastRepeatMs = now;
-          if (dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, false)) {
-            keyRepeat.necRepeatArmed = true;
-          } else {
+          if (!dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, keyRepeat.necRepeatArmed)) {
             keyRepeat.reset();
           }
-        }
-      } else if (now - keyRepeat.lastRepeatMs >= KEY_REPEAT_INTERVAL_MS) {
-        keyRepeat.lastRepeatMs = now;
-        if (!dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, keyRepeat.necRepeatArmed)) {
-          keyRepeat.reset();
         }
       }
     }
   }
+
+  applyDisplayPower(evaluateDisplayPower(now, lastActivityMs, appPrefs.dimTimeoutSec,
+                                         appPrefs.offTimeoutSec));
 
   delay(wifiManager.isActiveServer() ? 2 : 10);
 }

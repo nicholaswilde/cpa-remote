@@ -5,8 +5,26 @@
 #include <string>
 #include <vector>
 
+#include "app_prefs.h"
 #include "ir_types.h"
 #include "wifi_manager.h"
+
+enum class SettingsItem : size_t {
+  WIFI = 0,
+  WIFI_TIMEOUT,
+  MANUAL_WIFI,
+  START_AP,
+  WIFI_STATUS,
+  FORGET_WIFI,
+  BLE_RADIO,
+  BRIGHTNESS,
+  AUTO_DIM,
+  SCREEN_OFF,
+  SOUND,
+  COUNT,
+};
+
+constexpr size_t SETTINGS_ITEM_COUNT = static_cast<size_t>(SettingsItem::COUNT);
 
 enum class WifiManualStep {
   WAIT_SSID,
@@ -33,5 +51,6 @@ void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, 
 void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const char* statusText,
                      int batteryPct, WifiState wifiState = WifiState::IDLE);
 void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct);
-void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct, bool soundEnabled);
+void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
+                    const AppPrefs& prefs, bool bleConnected);
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);

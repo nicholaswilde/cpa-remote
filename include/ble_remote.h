@@ -5,6 +5,9 @@
 void bleInit(int batteryPct, const char* deviceName = nullptr);
 bool bleIsStarted();
 bool bleIsConnected();
+bool bleIsAdvertising();
+void bleSetAdvertising(bool allowed);
+void bleDisable();
 void bleSetBatteryLevel(int batteryPct);
 void bleClearBonds();
 bool bleSendNavKey(char key, char* labelOut, size_t labelLen);
