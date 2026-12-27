@@ -60,6 +60,7 @@ struct WifiAppHooks {
   bool (*isSttEnabled)() = nullptr;
   std::string (*getHaUrl)() = nullptr;
   bool (*hasHaToken)() = nullptr;
+  std::string (*getHaToken)() = nullptr;
   bool (*setHaConfig)(const std::string& url, bool updateToken, const std::string& token,
                       std::string* errorOut) = nullptr;
   void (*setWifiTimeoutSec)(uint16_t seconds) = nullptr;

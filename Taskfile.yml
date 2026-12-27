@@ -79,6 +79,11 @@ tasks:
       - task: test:py
       - task: test:native
 
+  test:web:
+    desc: Run HTTP health checks against a live cpa-remote web server
+    cmds:
+      - bash scripts/web_health.sh {{.CLI_ARGS}}
+
   coverage:report:
     desc: Generate and display native C++ coverage report
     cmds:
@@ -118,6 +123,11 @@ tasks:
     aliases: [screenshot]
     cmds:
       - uv run scripts/capture_screenshots.py {{.CLI_ARGS}}
+
+  screenshots:web:
+    desc: Capture Web UI PNG screenshots offline or live via Playwright into screenshots/
+    cmds:
+      - uv run scripts/capture_web_screenshots.py {{.CLI_ARGS}}
 
   default:
     cmds:

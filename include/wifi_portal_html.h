@@ -232,54 +232,77 @@ const char WIFI_DASHBOARD_HTML[] PROGMEM = R"rawhtml(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cpa-remote</title>
+<title>Cardputer Adv Remote</title>
 <style>
 body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
 .card { background: #181825; border-radius: 12px; padding: 34px 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; text-align: center; }
 h1 { color: #cba6f7; margin-top: 0; margin-bottom: 5px; font-weight: 700; font-size: 24px; }
-p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px; }
-.info-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 12px 14px; margin-bottom: 22px; text-align: left; }
-.info-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #1e1e2e; font-size: 13px; }
-.info-row:last-child { border-bottom: none; }
-.info-key { color: #a6adc8; }
-.info-val { color: #cdd6f4; font-weight: 600; text-align: right; word-break: break-all; }
+p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 24px; font-size: 14px; }
 .btn { display: flex; align-items: center; justify-content: center; text-decoration: none; width: 100%; padding: 14px; border-radius: 8px; color: #11111b; font-size: 16px; font-weight: bold; cursor: pointer; transition: transform 0.2s, background 0.2s; margin-bottom: 12px; box-sizing: border-box; border: none; font-family: inherit; }
 .btn:active { transform: scale(0.98); }
+.btn-remote { background: #94e2d5; }
+.btn-remote:hover { background: #a6e3a1; }
+.btn-integrations { background: #f5c2e7; }
+.btn-integrations:hover { background: #cba6f7; }
 .btn-settings { background: #89b4fa; }
 .btn-settings:hover { background: #b4befe; }
 .btn-config { background: #fab387; }
 .btn-config:hover { background: #f5c2e7; }
-.btn-update { background: #a6e3a1; }
+.btn-update { background: #a6e3a1; margin-bottom: 0; }
 .btn-update:hover { background: #94e2d5; }
-.btn-reboot-ap { background: #cba6f7; }
-.btn-reboot-ap:hover { background: #b4befe; }
-.btn-reset { background: #f38ba8; margin-bottom: 0; }
-.btn-reset:hover { background: #eba0ac; }
-.type-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 14px; margin-bottom: 18px; text-align: left; }
-.type-title { font-size: 13px; font-weight: 600; color: #94e2d5; margin: 0 0 8px 0; }
-.type-input { width: 100%; box-sizing: border-box; background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; border-radius: 6px; padding: 10px 12px; font-size: 14px; font-family: inherit; margin-bottom: 10px; }
-.type-input:focus { outline: none; border-color: #94e2d5; }
-.type-opts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #a6adc8; margin-bottom: 10px; }
-.type-opts label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
-.btn-type { background: #94e2d5; margin-bottom: 0; padding: 11px; font-size: 14px; }
-.btn-type:hover { background: #a6e3a1; }
-.type-status { font-size: 12px; margin: 8px 0 0 0; min-height: 16px; color: #a6adc8; }
 .footer { margin-top: 24px; margin-bottom: 0; font-size: 13px; color: #7f849c; }
 .footer a { color: #89b4fa; text-decoration: none; }
 </style>
 </head>
 <body>
 <div class="card">
-  <h1>cpa-remote</h1>
+  <h1>Cardputer Adv Remote</h1>
   <p class="subtitle">Version %FW_VERSION%</p>
-  <div class="info-box">
-    <div class="info-row"><span class="info-key">SSID</span><span class="info-val">%SSID%</span></div>
-    <div class="info-row"><span class="info-key">IP Address</span><span class="info-val">%IP%</span></div>
-    <div class="info-row"><span class="info-key">Signal</span><span class="info-val">%RSSI% dBm</span></div>
-    <div class="info-row"><span class="info-key">Hostname</span><span class="info-val">http://%HOSTNAME%.local</span></div>
-    <div class="info-row"><span class="info-key">Wi-Fi Power</span><span class="info-val">%WIFI_POWER%</span></div>
-    <div class="info-row"><span class="info-key">Config Source</span><span class="info-val">%CONFIG_SOURCE%</span></div>
-  </div>
+  <a href="/remote" class="btn btn-remote">Apple TV Text</a>
+  <a href="/integrations" class="btn btn-integrations">Integrations</a>
+  <a href="/wifi" class="btn btn-settings">Wi-Fi &amp; Network</a>
+  <a href="/config" class="btn btn-config">Config Manager</a>
+  <a href="/update" class="btn btn-update">Firmware Update</a>
+  <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
+</div>
+</body>
+</html>
+)rawhtml";
+
+const char WIFI_REMOTE_HTML[] PROGMEM = R"rawhtml(
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardputer Adv Remote — Apple TV Text</title>
+<style>
+body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
+.card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }
+h2 { color: #94e2d5; margin-top: 0; margin-bottom: 20px; font-weight: 600; text-align: center; }
+.type-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 14px; text-align: left; }
+.type-title { font-size: 13px; font-weight: 600; color: #94e2d5; margin: 0 0 8px 0; }
+.type-input { width: 100%; box-sizing: border-box; background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; border-radius: 6px; padding: 10px 12px; font-size: 14px; font-family: inherit; margin-bottom: 10px; }
+.type-input:focus { outline: none; border-color: #94e2d5; }
+.password-wrapper { position: relative; display: block; margin-bottom: 10px; }
+.password-wrapper .type-input { padding-right: 40px; margin-bottom: 0; }
+.toggle-password { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #a6adc8; user-select: none; display: flex; align-items: center; justify-content: center; height: 20px; width: 20px; transition: color 0.2s; }
+.toggle-password:hover { color: #cdd6f4; }
+.type-opts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #a6adc8; margin-bottom: 10px; }
+.type-opts label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.type-opts input { width: 15px; height: 15px; accent-color: #94e2d5; }
+.btn { display: flex; align-items: center; justify-content: center; width: 100%; padding: 11px; border-radius: 6px; color: #11111b; font-size: 14px; font-weight: bold; cursor: pointer; transition: background 0.2s; border: none; font-family: inherit; background: #94e2d5; }
+.btn:hover { background: #a6e3a1; }
+.type-status { font-size: 12px; margin: 8px 0 0 0; min-height: 16px; color: #a6adc8; }
+.btn-back { display: block; margin-top: 18px; color: #a6adc8; text-decoration: none; font-size: 14px; text-align: center; transition: color 0.2s; }
+.btn-back:hover { color: #cdd6f4; }
+.footer { margin-top: 22px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
+.footer a { color: #89b4fa; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h2>Apple TV Text</h2>
   <div class="type-box">
     <p class="type-title">Send Text to Apple TV (BLE)</p>
     <form onsubmit="return sendAtvText(event);">
@@ -288,39 +311,11 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
         <label><input type="checkbox" id="atv-clear"> Clear field first</label>
         <label><input type="checkbox" id="atv-submit"> Press Enter</label>
       </div>
-      <button type="submit" id="atv-btn" class="btn btn-type">Send Text</button>
+      <button type="submit" id="atv-btn" class="btn">Send Text</button>
     </form>
     <p id="atv-status" class="type-status"></p>
   </div>
-  <div class="type-box">
-    <p class="type-title">Voice Search (STT)</p>
-    <form onsubmit="return saveSttUrl(event);">
-      <input type="text" id="stt-url" class="type-input" maxlength="192" value="%STT_URL%" placeholder="http://192.168.1.50:8080/inference" autocomplete="off" spellcheck="false">
-      <button type="submit" id="stt-btn" class="btn btn-type">Save STT URL</button>
-    </form>
-    <p id="stt-status" class="type-status"></p>
-  </div>
-  <div class="type-box">
-    <p class="type-title">Home Assistant</p>
-    <form onsubmit="return saveHaConfig(event);">
-      <input type="text" id="ha-url" class="type-input" maxlength="192" value="%HA_URL%" placeholder="http://192.168.1.50:8123" autocomplete="off" spellcheck="false">
-      <input type="password" id="ha-token" class="type-input" maxlength="384" placeholder="%HA_TOKEN_PH%" autocomplete="off" spellcheck="false">
-      <div class="type-opts">
-        <label><input type="checkbox" id="ha-clear-token"> Clear saved token</label>
-      </div>
-      <button type="submit" id="ha-btn" class="btn btn-type">Save HA Config</button>
-    </form>
-    <p id="ha-status" class="type-status"></p>
-  </div>
-  <a href="/wifi" class="btn btn-settings">Wi-Fi Settings</a>
-  <a href="/config" class="btn btn-config">Config Manager</a>
-  <a href="/update" class="btn btn-update">Firmware Update</a>
-  <form method="POST" action="/reboot_ap" style="margin: 0;" onsubmit="return submitAction(event, this, 'Reboot device into Access Point (AP) setup mode? Stored settings will NOT be erased.');">
-    <button type="submit" class="btn btn-reboot-ap">Reboot to AP Setup Mode</button>
-  </form>
-  <form method="POST" action="/reset" style="margin: 0;" onsubmit="return submitAction(event, this, 'Forget saved Wi-Fi credentials and restart in AP setup mode?');">
-    <button type="submit" class="btn btn-reset">Forget Wi-Fi &amp; Reset</button>
-  </form>
+  <a href="/" class="btn-back">&larr; Back to Dashboard</a>
   <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
 </div>
 <script>
@@ -362,6 +357,128 @@ function sendAtvText(e) {
     });
   return false;
 }
+</script>
+</body>
+</html>
+)rawhtml";
+
+const char WIFI_INTEGRATIONS_HTML[] PROGMEM = R"rawhtml(
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardputer Adv Remote — Integrations</title>
+<style>
+body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
+.card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }
+h2 { color: #f5c2e7; margin-top: 0; margin-bottom: 20px; font-weight: 600; text-align: center; }
+.type-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 14px; margin-bottom: 16px; text-align: left; }
+.type-box:last-of-type { margin-bottom: 0; }
+.type-title { font-size: 13px; font-weight: 600; color: #94e2d5; margin: 0 0 8px 0; }
+.type-input { width: 100%; box-sizing: border-box; background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; border-radius: 6px; padding: 10px 12px; font-size: 14px; font-family: inherit; margin-bottom: 10px; }
+.type-input:focus { outline: none; border-color: #94e2d5; }
+.password-wrapper { position: relative; display: block; margin-bottom: 10px; }
+.password-wrapper .type-input { padding-right: 40px; margin-bottom: 0; }
+.toggle-password { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #a6adc8; user-select: none; display: flex; align-items: center; justify-content: center; height: 20px; width: 20px; transition: color 0.2s; }
+.toggle-password:hover { color: #cdd6f4; }
+.type-opts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #a6adc8; margin-bottom: 10px; }
+.type-opts label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.type-opts input { width: 15px; height: 15px; accent-color: #94e2d5; }
+.btn { display: flex; align-items: center; justify-content: center; width: 100%; padding: 11px; border-radius: 6px; color: #11111b; font-size: 14px; font-weight: bold; cursor: pointer; transition: background 0.2s; border: none; font-family: inherit; background: #94e2d5; }
+.btn:hover { background: #a6e3a1; }
+.type-status { font-size: 12px; margin: 8px 0 0 0; min-height: 16px; color: #a6adc8; }
+.btn-back { display: block; margin-top: 18px; color: #a6adc8; text-decoration: none; font-size: 14px; text-align: center; transition: color 0.2s; }
+.btn-back:hover { color: #cdd6f4; }
+.footer { margin-top: 22px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
+.footer a { color: #89b4fa; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h2>Integrations</h2>
+  <div class="type-box">
+    <p class="type-title">Home Assistant</p>
+    <form onsubmit="return saveHaConfig(event);">
+      <input type="text" id="ha-url" class="type-input" maxlength="192" value="%HA_URL%" placeholder="http://192.168.1.50:8123" autocomplete="off" spellcheck="false">
+      <div class="password-wrapper">
+        <input type="password" id="ha-token" class="type-input" maxlength="384" value="%HA_TOKEN%" placeholder="Long-lived access token" autocomplete="off" spellcheck="false">
+        <span class="toggle-password" onclick="togglePwd('ha-token', this)" title="Toggle token"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></span>
+      </div>
+      <div class="type-opts">
+        <label><input type="checkbox" id="ha-clear-token"> Clear saved token</label>
+      </div>
+      <button type="submit" id="ha-btn" class="btn">Save HA Config</button>
+    </form>
+    <p id="ha-status" class="type-status"></p>
+  </div>
+  <div class="type-box">
+    <p class="type-title">Voice Search (STT)</p>
+    <form onsubmit="return saveSttUrl(event);">
+      <input type="text" id="stt-url" class="type-input" maxlength="192" value="%STT_URL%" placeholder="http://192.168.1.50:8080/inference" autocomplete="off" spellcheck="false">
+      <button type="submit" id="stt-btn" class="btn">Save STT URL</button>
+    </form>
+    <p id="stt-status" class="type-status"></p>
+  </div>
+  <a href="/" class="btn-back">&larr; Back to Dashboard</a>
+  <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
+</div>
+<script>
+function togglePwd(id, el) {
+  var eye = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+  var eyeOff = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+  var input = document.getElementById(id);
+  if (input.type === 'password') {
+    input.type = 'text';
+    el.innerHTML = eyeOff;
+  } else {
+    input.type = 'password';
+    el.innerHTML = eye;
+  }
+}
+function saveHaConfig(e) {
+  if (e) e.preventDefault();
+  var urlEl = document.getElementById('ha-url');
+  var tokEl = document.getElementById('ha-token');
+  var clearEl = document.getElementById('ha-clear-token');
+  var btn = document.getElementById('ha-btn');
+  var status = document.getElementById('ha-status');
+  var payload = { url: urlEl ? urlEl.value.trim() : '' };
+  var tokVal = tokEl ? tokEl.value.trim() : '';
+  if (clearEl && clearEl.checked) {
+    payload.clear_token = true;
+  } else if (tokVal.length > 0) {
+    payload.token = tokVal;
+  }
+  if (btn) btn.disabled = true;
+  if (status) { status.style.color = '#a6adc8'; status.textContent = 'Saving...'; }
+  fetch('/api/ha-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (btn) btn.disabled = false;
+      if (!status) return;
+      if (res.ok && res.data && res.data.ok) {
+        if (tokEl && (payload.clear_token || !res.data.ha_token_set)) {
+          tokEl.value = '';
+        }
+        if (clearEl) clearEl.checked = false;
+        status.style.color = '#a6e3a1';
+        status.textContent = (res.data.ha_configured || res.data.ha_token_set) ? 'Saved' : 'Cleared';
+      } else {
+        status.style.color = '#f38ba8';
+        status.textContent = (res.data && res.data.error) ? res.data.error : 'Save failed';
+      }
+    })
+    .catch(function() {
+      if (btn) btn.disabled = false;
+      if (status) { status.style.color = '#f38ba8'; status.textContent = 'Network error'; }
+    });
+  return false;
+}
 function saveSttUrl(e) {
   if (e) e.preventDefault();
   var input = document.getElementById('stt-url');
@@ -393,47 +510,93 @@ function saveSttUrl(e) {
     });
   return false;
 }
-function saveHaConfig(e) {
-  if (e) e.preventDefault();
-  var urlEl = document.getElementById('ha-url');
-  var tokEl = document.getElementById('ha-token');
-  var clearEl = document.getElementById('ha-clear-token');
-  var btn = document.getElementById('ha-btn');
-  var status = document.getElementById('ha-status');
-  var payload = { url: urlEl ? urlEl.value.trim() : '' };
-  var tokVal = tokEl ? tokEl.value.trim() : '';
-  if (clearEl && clearEl.checked) {
-    payload.clear_token = true;
-  } else if (tokVal.length > 0) {
-    payload.token = tokVal;
+</script>
+</body>
+</html>
+)rawhtml";
+
+const char WIFI_SETTINGS_HTML[] PROGMEM = R"rawhtml(
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardputer Adv Remote — Wi-Fi &amp; Network</title>
+<style>
+body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
+.card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }
+h2 { color: #89b4fa; margin-top: 0; margin-bottom: 20px; font-weight: 600; text-align: center; }
+.section-title { color: #89b4fa; font-size: 14px; font-weight: 600; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.04em; }
+.info-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 12px 14px; margin-bottom: 22px; text-align: left; }
+.info-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #1e1e2e; font-size: 13px; }
+.info-row:last-child { border-bottom: none; }
+.info-key { color: #a6adc8; }
+.info-val { color: #cdd6f4; font-weight: 600; text-align: right; word-break: break-all; }
+label { display: block; margin-bottom: 8px; color: #a6adc8; font-size: 14px; }
+input[type='text'], input[type='password'] { width: 100%; padding: 12px; margin-bottom: 18px; border-radius: 6px; border: 1px solid #45475a; background: #313244; color: #cdd6f4; font-size: 16px; box-sizing: border-box; }
+input:focus { outline: none; border-color: #89b4fa; }
+.password-wrapper { position: relative; display: block; margin-bottom: 12px; }
+.password-wrapper input[type='password'], .password-wrapper input[type='text'] { padding-right: 42px; margin-bottom: 0; }
+.toggle-password { position: absolute; right: 12px; top: 12px; cursor: pointer; color: #a6adc8; user-select: none; display: flex; align-items: center; justify-content: center; height: 20px; width: 20px; transition: color 0.2s; }
+.toggle-password:hover { color: #cdd6f4; }
+.checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; color: #a6adc8; font-size: 14px; cursor: pointer; }
+.checkbox-row input { width: 16px; height: 16px; accent-color: #cba6f7; }
+button { width: 100%; padding: 12px; background: #cba6f7; border: none; border-radius: 6px; color: #11111b; font-size: 16px; font-weight: bold; cursor: pointer; transition: background 0.2s; font-family: inherit; }
+button:hover { background: #f5c2e7; }
+.actions { margin-top: 22px; padding-top: 18px; border-top: 1px solid #313244; }
+.btn-reboot-ap { background: #cba6f7; margin-bottom: 10px; padding: 12px; font-size: 15px; }
+.btn-reboot-ap:hover { background: #b4befe; }
+.btn-reset { background: #f38ba8; padding: 12px; font-size: 15px; }
+.btn-reset:hover { background: #eba0ac; }
+.btn-back { display: block; margin-top: 18px; color: #a6adc8; text-decoration: none; font-size: 14px; text-align: center; transition: color 0.2s; }
+.btn-back:hover { color: #cdd6f4; }
+.footer { margin-top: 22px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
+.footer a { color: #89b4fa; text-decoration: none; }
+</style>
+<script>
+function togglePwd(id, el) {
+  var eye = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+  var eyeOff = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+  var input = document.getElementById(id);
+  if (input.type === 'password') {
+    input.type = 'text';
+    el.innerHTML = eyeOff;
+  } else {
+    input.type = 'password';
+    el.innerHTML = eye;
   }
-  if (btn) btn.disabled = true;
-  if (status) { status.style.color = '#a6adc8'; status.textContent = 'Saving...'; }
-  fetch('/api/ha-config', {
+}
+function submitWifiForm(e, form) {
+  if (!window.fetch || !window.FormData || !window.URLSearchParams) return true;
+  if (e) e.preventDefault();
+  var btn = form.querySelector('button[type="submit"]');
+  var origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  var body = new URLSearchParams(new FormData(form));
+  fetch(form.getAttribute('action') || '/wifi/save', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
   })
-    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(r) {
+      return r.text().then(function(t) { return { ok: r.ok, text: t }; });
+    })
     .then(function(res) {
-      if (btn) btn.disabled = false;
-      if (!status) return;
-      if (res.ok && res.data && res.data.ok) {
-        if (tokEl) {
-          tokEl.value = '';
-          tokEl.placeholder = res.data.ha_token_set ? 'Token saved (leave blank to keep)' : 'Long-lived access token';
-        }
-        if (clearEl) clearEl.checked = false;
-        status.style.color = '#a6e3a1';
-        status.textContent = (res.data.ha_configured || res.data.ha_token_set) ? 'Saved' : 'Cleared';
-      } else {
-        status.style.color = '#f38ba8';
-        status.textContent = (res.data && res.data.error) ? res.data.error : 'Save failed';
+      if (!res.ok) {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+        alert(res.text || 'Failed to save Wi-Fi settings');
+        return;
       }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', '/');
+      }
+      document.open();
+      document.write(res.text);
+      document.close();
     })
     .catch(function() {
-      if (btn) btn.disabled = false;
-      if (status) { status.style.color = '#f38ba8'; status.textContent = 'Network error'; }
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+      alert('Could not reach device. Verify you are still connected to the setup Wi-Fi network and try again.');
     });
   return false;
 }
@@ -465,98 +628,20 @@ function submitAction(e, form, msg) {
   return false;
 }
 </script>
-</body>
-</html>
-)rawhtml";
-
-const char WIFI_SETTINGS_HTML[] PROGMEM = R"rawhtml(
-<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wi-Fi Settings</title>
-<style>
-body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
-.card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }
-h2 { color: #f5c2e7; margin-top: 0; margin-bottom: 20px; font-weight: 600; text-align: center; }
-label { display: block; margin-bottom: 8px; color: #a6adc8; font-size: 14px; }
-input[type='text'], input[type='password'] { width: 100%; padding: 12px; margin-bottom: 18px; border-radius: 6px; border: 1px solid #45475a; background: #313244; color: #cdd6f4; font-size: 16px; box-sizing: border-box; }
-input:focus { outline: none; border-color: #f5c2e7; }
-.password-wrapper { position: relative; display: block; margin-bottom: 12px; }
-.password-wrapper input[type='password'], .password-wrapper input[type='text'] { padding-right: 42px; margin-bottom: 0; }
-.toggle-password { position: absolute; right: 12px; top: 12px; cursor: pointer; color: #a6adc8; user-select: none; display: flex; align-items: center; justify-content: center; height: 20px; width: 20px; transition: color 0.2s; }
-.toggle-password:hover { color: #cdd6f4; }
-.checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; color: #a6adc8; font-size: 14px; cursor: pointer; }
-.checkbox-row input { width: 16px; height: 16px; accent-color: #cba6f7; }
-button { width: 100%; padding: 12px; background: #cba6f7; border: none; border-radius: 6px; color: #11111b; font-size: 16px; font-weight: bold; cursor: pointer; transition: background 0.2s; }
-button:hover { background: #f5c2e7; }
-.btn-back { display: block; margin-top: 15px; color: #a6adc8; text-decoration: none; font-size: 14px; text-align: center; transition: color 0.2s; }
-.btn-back:hover { color: #cdd6f4; }
-.footer { margin-top: 22px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
-.footer a { color: #89b4fa; text-decoration: none; }
-</style>
-<script>
-function togglePwd(id, el) {
-  var eye = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
-  var eyeOff = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
-  var input = document.getElementById(id);
-  if (input.type === 'password') {
-    input.type = 'text';
-    el.innerHTML = eyeOff;
-  } else {
-    input.type = 'password';
-    el.innerHTML = eye;
-  }
-}
-function escHtml(s) {
-  return String(s || '').replace(/[&<>"']/g, function(c) {
-    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
-  });
-}
-function submitWifiForm(e, form) {
-  if (!window.fetch || !window.FormData || !window.URLSearchParams) return true;
-  if (e) e.preventDefault();
-  var btn = form.querySelector('button[type="submit"]');
-  var origText = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-  var ssidEl = form.querySelector('[name="ssid"]');
-  var hostEl = form.querySelector('[name="hostname"]');
-  var ssidVal = ssidEl ? ssidEl.value.trim() : '';
-  var hostVal = (hostEl && hostEl.value.trim()) ? hostEl.value.trim() : 'cpa-remote';
-  var body = new URLSearchParams(new FormData(form));
-  fetch(form.getAttribute('action') || '/wifi/save', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString()
-  })
-    .then(function(r) {
-      return r.text().then(function(t) { return { ok: r.ok, text: t }; });
-    })
-    .then(function(res) {
-      if (!res.ok) {
-        if (btn) { btn.disabled = false; btn.textContent = origText; }
-        alert(res.text || 'Failed to save Wi-Fi settings');
-        return;
-      }
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, '', '/');
-      }
-      document.open();
-      document.write(res.text);
-      document.close();
-    })
-    .catch(function() {
-      if (btn) { btn.disabled = false; btn.textContent = origText; }
-      alert('Could not reach device. Verify you are still connected to the setup Wi-Fi network and try again.');
-    });
-  return false;
-}
-</script>
 </head>
 <body>
 <div class="card">
-  <h2>Wi-Fi Settings</h2>
+  <h2>Wi-Fi &amp; Network</h2>
+  <p class="section-title">Connection Details</p>
+  <div class="info-box">
+    <div class="info-row"><span class="info-key">SSID</span><span class="info-val">%SSID%</span></div>
+    <div class="info-row"><span class="info-key">IP Address</span><span class="info-val">%IP%</span></div>
+    <div class="info-row"><span class="info-key">Signal</span><span class="info-val">%RSSI% dBm</span></div>
+    <div class="info-row"><span class="info-key">Hostname</span><span class="info-val">http://%HOSTNAME%.local</span></div>
+    <div class="info-row"><span class="info-key">Wi-Fi Power</span><span class="info-val">%WIFI_POWER%</span></div>
+    <div class="info-row"><span class="info-key">Config Source</span><span class="info-val">%CONFIG_SOURCE%</span></div>
+  </div>
+  <p class="section-title">Wi-Fi Settings</p>
   <form method="POST" action="/wifi/save" onsubmit="return submitWifiForm(event, this);">
     <label for="ssid">SSID</label>
     <input type="text" id="ssid" name="ssid" placeholder="Network name" value="%SSID%" maxlength="32" required>
@@ -582,6 +667,15 @@ function submitWifiForm(e, form) {
 
     <button type="submit">Save &amp; Reconnect</button>
   </form>
+  <div class="actions">
+    <p class="section-title">Device Wi-Fi Actions</p>
+    <form method="POST" action="/reboot_ap" style="margin: 0;" onsubmit="return submitAction(event, this, 'Reboot device into Access Point (AP) setup mode? Stored settings will NOT be erased.');">
+      <button type="submit" class="btn-reboot-ap">Reboot to AP Setup Mode</button>
+    </form>
+    <form method="POST" action="/reset" style="margin: 0;" onsubmit="return submitAction(event, this, 'Forget saved Wi-Fi credentials and restart in AP setup mode?');">
+      <button type="submit" class="btn-reset">Forget Wi-Fi &amp; Reset</button>
+    </form>
+  </div>
   <a href="/" class="btn-back">&larr; Back to Dashboard</a>
   <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
 </div>
@@ -595,7 +689,7 @@ const char WIFI_OTA_HTML[] PROGMEM = R"rawhtml(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cpa-remote Firmware Update</title>
+<title>Cardputer Adv Remote Firmware Update</title>
 <style>
 body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
 .card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; text-align: center; }
@@ -622,7 +716,7 @@ button:disabled { background: #45475a; color: #a6adc8; cursor: not-allowed; }
 </head>
 <body>
 <div class="card">
-  <h2>cpa-remote Firmware Update</h2>
+  <h2>Cardputer Adv Remote Firmware Update</h2>
   <p class="note">Upload <strong>firmware.bin</strong> (app image, not <code>cpa-remote-merged.bin</code>).</p>
   <div class="drop-zone" id="drop-zone">
     <p id="file-name">Click or drag &amp; drop firmware.bin here</p>
@@ -750,7 +844,7 @@ const char WIFI_CONFIG_HTML[] PROGMEM = R"rawhtml(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cpa-remote Config Manager</title>
+<title>Cardputer Adv Remote Config Manager</title>
 <style>
 body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; box-sizing: border-box; }
 .card { background: #181825; border-radius: 12px; padding: 26px; width: 100%; max-width: 640px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }

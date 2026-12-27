@@ -1806,6 +1806,7 @@ void setup() {
   wifiHooks.isSttEnabled = []() -> bool { return appPrefs.voiceSttEnabled; };
   wifiHooks.getHaUrl = []() -> std::string { return effectiveHaUrl(); };
   wifiHooks.hasHaToken = []() -> bool { return !effectiveHaToken().empty(); };
+  wifiHooks.getHaToken = []() -> std::string { return effectiveHaToken(); };
   wifiHooks.setHaConfig = [](const std::string& rawUrl, bool updateToken,
                              const std::string& rawToken, std::string* errOut) -> bool {
     const std::string trimmedUrl = webhook_detail::trimAscii(rawUrl);

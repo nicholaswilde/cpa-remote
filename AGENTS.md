@@ -43,10 +43,12 @@ cpa-remote/
 │   └── wifi_portal_html.h      # Catppuccin Mocha PROGMEM HTML/CSS/JS portal templates
 ├── scripts/
 │   ├── capture_screenshots.py  # Captures RGB888 screenshots over USB-C serial and encodes PNGs
+│   ├── capture_web_screenshots.py # Captures Web UI PNG screenshots offline or live via Playwright
 │   ├── ir_to_json.py           # Converts Flipper .ir files into cpa-remote JSON config
 │   ├── merge_firmware.py       # Injects FW_VERSION + runs esptool merge_bin
 │   ├── release.sh              # Pre-release check, version bump, tag & atomic push
-│   └── release_summary.py      # Categorized GitHub release notes generator
+│   ├── release_summary.py      # Categorized GitHub release notes generator
+│   └── web_health.sh           # HTTP health check script for live STA/AP web endpoints
 ├── src/
 │   ├── app_prefs.cpp           # NVS-backed sound toggle, display/radio prefs, IR RX pin & last device
 │   ├── ble_remote.cpp          # NimBLE HID Keyboard implementation (isolated headers)
@@ -68,6 +70,7 @@ cpa-remote/
 │   └── test_webhook/           # PlatformIO native Unity tests for webhook_utils
 ├── tests/
 │   ├── test_capture_screenshots.py # pytest suite for scripts/capture_screenshots.py
+│   ├── test_capture_web_screenshots.py # pytest suite for scripts/capture_web_screenshots.py
 │   └── test_ir_to_json.py      # pytest suite for scripts/ir_to_json.py
 ├── Taskfile.yml                # go-task build/flash/monitor/merge/clean workflows
 ├── platformio.ini              # Board env, lib_deps, extra_scripts
@@ -100,6 +103,8 @@ cpa-remote/
 - `task check` — run PlatformIO static analysis.
 - `task test` — run unit tests (`task test:py` + `task test:native`).
 - `task screenshots` — capture device PNG screenshots over USB-C serial into `screenshots/`.
+- `task screenshots:web` — capture Web UI PNG screenshots offline (or live with `-- --live` / `-- --ap` / `-- --url`) via Playwright into `screenshots/`.
+- `task test:web` — run HTTP health checks against a live `cpa-remote` web server (STA or AP mode).
 
 `Taskfile.yml` resolves `pio` on `PATH` with fallback to `$HOME/.platformio/penv/bin/pio`.
 

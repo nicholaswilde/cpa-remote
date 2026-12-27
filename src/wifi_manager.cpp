@@ -565,7 +565,36 @@ struct WifiManager::Impl {
     touchActivity();
     String html = FPSTR(WIFI_DASHBOARD_HTML);
     html.replace("%FW_VERSION%", FW_VERSION);
-    html.replace("%SSID%", htmlEscape(WiFi.SSID()));
+    html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
+    webServer->send(200, "text/html", html);
+  }
+
+  void handleRemotePage() {
+    touchActivity();
+    String html = FPSTR(WIFI_REMOTE_HTML);
+    html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
+    webServer->send(200, "text/html", html);
+  }
+
+  void handleIntegrationsPage() {
+    touchActivity();
+    String html = FPSTR(WIFI_INTEGRATIONS_HTML);
+    const std::string sttUrl = appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
+    html.replace("%STT_URL%", htmlEscape(String(sttUrl.c_str())));
+    const std::string haUrl = appHooks.getHaUrl != nullptr ? appHooks.getHaUrl() : std::string();
+    const std::string haToken =
+        appHooks.getHaToken != nullptr ? appHooks.getHaToken() : std::string();
+    html.replace("%HA_URL%", htmlEscape(String(haUrl.c_str())));
+    html.replace("%HA_TOKEN%", htmlEscape(String(haToken.c_str())));
+    html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
+    webServer->send(200, "text/html", html);
+  }
+
+  void handleWifiSettings() {
+    touchActivity();
+    String html = FPSTR(WIFI_SETTINGS_HTML);
+    const String activeSsid = WiFi.SSID().length() > 0 ? WiFi.SSID() : ssid;
+    html.replace("%SSID%", htmlEscape(activeSsid));
     html.replace("%IP%", WiFi.localIP().toString());
     html.replace("%RSSI%", String(WiFi.RSSI()));
     html.replace("%HOSTNAME%", htmlEscape(hostname));
@@ -581,22 +610,6 @@ struct WifiManager::Impl {
     html.replace("%CONFIG_SOURCE%",
                  configSource.length() > 0 ? htmlEscape(configSource) : String("Built-in"));
     html.replace("%AP_SSID%", htmlEscape(apSsid));
-    const std::string sttUrl = appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
-    html.replace("%STT_URL%", htmlEscape(String(sttUrl.c_str())));
-    const std::string haUrl = appHooks.getHaUrl != nullptr ? appHooks.getHaUrl() : std::string();
-    const bool haTokSet = appHooks.hasHaToken != nullptr ? appHooks.hasHaToken() : false;
-    html.replace("%HA_URL%", htmlEscape(String(haUrl.c_str())));
-    html.replace("%HA_TOKEN_PH%",
-                 haTokSet ? "Token saved (leave blank to keep)" : "Long-lived access token");
-    html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
-    webServer->send(200, "text/html", html);
-  }
-
-  void handleWifiSettings() {
-    touchActivity();
-    String html = FPSTR(WIFI_SETTINGS_HTML);
-    html.replace("%SSID%", htmlEscape(ssid));
-    html.replace("%HOSTNAME%", htmlEscape(hostname));
     html.replace("%ALWAYS_ON_CHECKED%", isWifiAlwaysOn(idleTimeoutSec) ? "checked" : "");
     html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
     webServer->send(200, "text/html", html);
@@ -1281,6 +1294,8 @@ struct WifiManager::Impl {
     startMdns();
 
     webServer->on("/", HTTP_GET, [this]() { handleDashboard(); });
+    webServer->on("/remote", HTTP_GET, [this]() { handleRemotePage(); });
+    webServer->on("/integrations", HTTP_GET, [this]() { handleIntegrationsPage(); });
     webServer->on("/wifi", HTTP_GET, [this]() { handleWifiSettings(); });
     webServer->on("/wifi/save", HTTP_POST, [this]() { handleWifiSettingsSave(); });
     webServer->on("/api/status", HTTP_GET, [this]() { handleApiStatus(); });
