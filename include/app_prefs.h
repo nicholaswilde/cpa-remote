@@ -16,6 +16,8 @@ struct AppPrefs {
   bool bleEnabled = BLE_DEFAULT_ENABLED;
   uint16_t wifiTimeoutSec = WIFI_TIMEOUT_DEFAULT_SEC;
   uint8_t irRxPin = IR_RX_DEFAULT_PIN;
+  bool imuWakeEnabled = false;
+  bool flipMuteEnabled = false;
 };
 
 AppPrefs loadAppPrefs();
@@ -28,3 +30,5 @@ void saveBleEnabled(bool enabled);
 void saveWifiTimeoutSec(uint16_t seconds);
 uint8_t sanitizeIrRxPin(uint8_t pin);
 void saveIrRxPin(uint8_t pin);
+void saveImuWakeEnabled(bool enabled);
+void saveFlipMuteEnabled(bool enabled);

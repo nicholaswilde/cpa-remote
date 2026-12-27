@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "ble_profile_utils.h"
 #include "config.h"
 #include "devices.h"
 #include "macro_runner.h"
@@ -648,6 +649,17 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     const bool isMacroMode = modeStr != nullptr && toLowerCopy(modeStr) == "macro";
     if (modeStr != nullptr && toLowerCopy(modeStr) == "ble") {
       device.mode = DeviceMode::BLE_KEYBOARD;
+      uint64_t slotVal = 0;
+      if (parseUint64Variant(devObj["ble_slot"], &slotVal)) {
+        device.bleSlot = sanitizeBleSlot(static_cast<int>(slotVal));
+      }
+      const char* bleNameStr = devObj["ble_name"].as<const char*>();
+      if (bleNameStr != nullptr) {
+        const std::string trimmed = trimCopy(bleNameStr);
+        if (!trimmed.empty()) {
+          device.bleName = trimmed;
+        }
+      }
     } else {
       device.mode = DeviceMode::IR;
     }

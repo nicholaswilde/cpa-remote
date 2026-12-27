@@ -86,7 +86,7 @@ Holding `Enter`, `h`, `Del`, `Space`, `x`, `b`, `f`, `[`, `]`, `s`, or BLE `m` s
 
 ## :signal_strength: Wi-Fi Manager
 
-Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, configure **Wi-Fi Timeout** (`Off`, `3m`, `5m`, `10m`, `15m`), enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, toggle **BLE Radio** (`ON (Auto)` / `OFF`; advertising stops when leaving a BLE remote card), adjust **Brightness** (`10%`–`100%`), **Auto-Dim** (`Off`, `15s`, `30s`, `1m`, `2m`), **Screen Off** (`Off`, `30s`, `1m`, `2m`, `5m`), toggle **Sound** feedback **ON/OFF**, launch **IR Learn** (Grove Port.A RX), select **IR RX Pin** (`G1` / `G2`), or run **Reload Config** (use `;` / `.` to navigate and `,` / `/` or `Enter` to adjust; press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery. When display sleep is active, the first keypress wakes the screen cleanly without firing a command; pressing a key while dimmed wakes and passes through.
+Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, configure **Wi-Fi Timeout** (`Off`, `3m`, `5m`, `10m`, `15m`), enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, toggle **BLE Radio** (`ON (Auto)` / `OFF`; advertising stops when leaving a BLE remote card), adjust **Brightness** (`10%`–`100%`), **Auto-Dim** (`Off`, `15s`, `30s`, `1m`, `2m`), **Screen Off** (`Off`, `30s`, `1m`, `2m`, `5m`), toggle **IMU Wake** (BMI270 pickup-to-wake) and **Flip Mute** (face-down mute gesture, `N/A` if IMU absent), toggle **Sound** feedback **ON/OFF**, launch **IR Learn** (Grove Port.A RX), select **IR RX Pin** (`G1` / `G2`), or run **Reload Config** (use `;` / `.` to navigate and `,` / `/` or `Enter` to adjust; press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery. When display sleep is active, the first keypress wakes the screen cleanly without firing a command; pressing a key while dimmed wakes and passes through.
 
 ### Manual Wi-Fi Entry (`Settings → Manual Wi-Fi`)
 
@@ -193,7 +193,13 @@ See [examples/cpa-remote.json](examples/cpa-remote.json) for a full example:
 - `ble_name`: optional Bluetooth keyboard name (default `"cpa-remote"`).
 - `default_device`: optional device name to open automatically on boot when no last-opened device is saved.
 - `include_defaults`: merge built-in devices (`true` by default when `devices` is omitted/empty, `false` when `devices` is provided).
-- `devices[]`: `name`, `subtitle`, `mode` (`"ir"`, `"ble"`, or `"macro"`), `accent` (Catppuccin Mocha name like `"blue"`, `"teal"`, `"mauve"`, `"peach"`), `hybrid_ir` (target IR device name or inline command array), and `commands[]`.
+- `devices[]`: `name`, `subtitle`, `mode` (`"ir"`, `"ble"`, or `"macro"`), `accent` (Catppuccin Mocha name like `"blue"`, `"teal"`, `"mauve"`, `"peach"`), `ble_slot` (`0`–`3` for multi-host BLE profiles; slots `1`–`3` derive distinct static random MACs so multiple Apple TVs stay paired independently), `ble_name` (optional per-device advertised name, max 18 chars; auto-suffixed `-2`..`-4` if omitted), `hybrid_ir` (target IR device name or inline command array), and `commands[]`.
+- **Multi-host BLE example:**
+  ```json
+  { "name": "Living ATV", "mode": "ble", "ble_slot": 0, "ble_name": "cpa-living", "hybrid_ir": "LG TV" },
+  { "name": "Bedroom ATV", "mode": "ble", "ble_slot": 1, "ble_name": "cpa-bedroom" }
+  ```
+  Pressing `Opt + Del` inside a BLE remote clears only that slot's bond (preserving other hosts).
 - `commands[]`: `key` (single char or `"enter"`, `"space"`, `"del"`), `label`, `protocol` (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `PANASONIC`/`KASEIKYO`, `JVC`, `DENON`, `SHARP`, `RAW`), `code` (hex string or integer) + `bits`, `freq` + `raw` timing array, or `steps[]` for macros.
 - **Macro `steps[]`**: each object accepts `device` (target device name, defaults to current card), `key` or `label`, `hold_ms` (timed BLE key hold-and-release, up to `10000 ms`, e.g., `1200` on `HOME` for tvOS Sleep/Control Center), `text` (printable ASCII string typed over BLE HID, up to `256` chars) with optional `clear` / `submit` booleans, and `delay_ms` (wait after step, up to `30000 ms`; standalone delay steps omit `key`/`label`/`text`). Sequences execute non-blockingly and can be aborted with `` ` ``.
 

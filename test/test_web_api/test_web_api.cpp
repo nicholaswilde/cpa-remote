@@ -554,6 +554,33 @@ void test_wave6_ble_text_typer_state_machine() {
   TEST_ASSERT_EQUAL(BleTextTickAction::IDLE, typer.tick(1000, &ch));
 }
 
+void test_wave7_devices_json_includes_ble_slot_and_name() {
+  std::vector<Device> devices = buildTestDevices();
+  Device bedroom;
+  bedroom.name = "Bedroom ATV";
+  bedroom.subtitle = "BLE Slot 2";
+  bedroom.mode = DeviceMode::BLE_KEYBOARD;
+  bedroom.bleSlot = 1;
+  bedroom.bleName = "cpa-bedroom";
+  devices.push_back(bedroom);
+
+  JsonDocument doc;
+  populateDevicesJson(doc, devices, ConfigSource::SD_CARD, true, true);
+  bool sawDefaultSlot = false;
+  bool sawBedroomSlot = false;
+  for (JsonObject dev : doc["devices"].as<JsonArray>()) {
+    const std::string name = dev["name"].as<const char*>();
+    if (name == "BLE Remote") {
+      sawDefaultSlot = (dev["ble_slot"].as<int>() == 0 && dev["ble_name"].isNull());
+    } else if (name == "Bedroom ATV") {
+      sawBedroomSlot = (dev["ble_slot"].as<int>() == 1 &&
+                        std::string(dev["ble_name"].as<const char*>()) == "cpa-bedroom");
+    }
+  }
+  TEST_ASSERT_TRUE(sawDefaultSlot);
+  TEST_ASSERT_TRUE(sawBedroomSlot);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -571,5 +598,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave6_ble_shortcut_keys_and_aliases);
   RUN_TEST(test_wave6_ble_type_validation_and_resolve);
   RUN_TEST(test_wave6_ble_text_typer_state_machine);
+  RUN_TEST(test_wave7_devices_json_includes_ble_slot_and_name);
   return UNITY_END();
 }

@@ -6,9 +6,11 @@
 #include <stdio.h>
 
 #include "app_prefs.h"
+#include "ble_profile_utils.h"
 #include "ble_remote.h"
 #include "config.h"
 #include "config_loader.h"
+#include "imu_gesture.h"
 #include "ir_learn_utils.h"
 #include "ir_learner.h"
 #include "ir_types.h"
@@ -111,6 +113,9 @@ MacroRunner macroRunner;
 BleTextTyper bleTextTyper;
 bool bleTextFromMacro = false;
 uint32_t pendingMacroTextDelayMs = 0;
+bool imuAvailable = false;
+uint32_t lastImuPollMs = 0;
+ImuGestureDetector imuGesture;
 
 void releaseBleHold() {
   if (bleHold.active) {
@@ -211,8 +216,18 @@ void applyDisplayPower(DisplayPowerState target) {
   }
 }
 
+std::string activeBleAdvName(const Device& dev) {
+  return formatBleSlotAdvName(appConfig.bleDeviceName, dev.bleName, dev.bleSlot);
+}
+
 void setPairPrompt() {
-  snprintf(statusText, sizeof(statusText), "Pair: %s", appConfig.bleDeviceName.c_str());
+  if (selectedDevice < appConfig.devices.size() &&
+      appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
+    const std::string advName = activeBleAdvName(appConfig.devices[selectedDevice]);
+    snprintf(statusText, sizeof(statusText), "Pair: %.28s", advName.c_str());
+    return;
+  }
+  snprintf(statusText, sizeof(statusText), "Pair: %.28s", appConfig.bleDeviceName.c_str());
 }
 
 void openManualWifi() {
@@ -244,7 +259,7 @@ void renderCurrentScreen() {
     char reloadBuf[24];
     formatConfigReloadLabel(reloadBuf, sizeof(reloadBuf));
     uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, appPrefs,
-                   bleIsConnected(), reloadBuf);
+                   bleIsConnected(), reloadBuf, imuAvailable);
   } else if (currentScreen == ScreenState::LAUNCHER) {
     uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
                    configSourceLabel(appConfig.source), wifiState);
@@ -438,9 +453,12 @@ void openSelectedRemote(bool persistToNvs) {
       lastBleConnected = false;
       snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
     } else {
-      bleInit(batteryPct, appConfig.bleDeviceName.c_str());
+      const Device& bleDev = appConfig.devices[selectedDevice];
+      const std::string advName = activeBleAdvName(bleDev);
+      bleInit(batteryPct, advName.c_str(), bleDev.bleSlot);
       lastBleConnected = bleIsConnected();
       if (lastBleConnected) {
+        bleSyncConnectedPeer();
         snprintf(statusText, sizeof(statusText), "BLE Connected");
       } else {
         setPairPrompt();
@@ -936,6 +954,22 @@ void handleKey(char key, bool fnHeld) {
           saveOffTimeoutSec(appPrefs.offTimeoutSec);
           handled = true;
           break;
+        case SettingsItem::IMU_WAKE:
+          if (imuAvailable) {
+            appPrefs.imuWakeEnabled = !appPrefs.imuWakeEnabled;
+            saveImuWakeEnabled(appPrefs.imuWakeEnabled);
+            imuGesture.reset();
+            handled = true;
+          }
+          break;
+        case SettingsItem::FLIP_MUTE:
+          if (imuAvailable) {
+            appPrefs.flipMuteEnabled = !appPrefs.flipMuteEnabled;
+            saveFlipMuteEnabled(appPrefs.flipMuteEnabled);
+            imuGesture.reset();
+            handled = true;
+          }
+          break;
         case SettingsItem::SOUND:
           appPrefs.soundEnabled = !appPrefs.soundEnabled;
           saveSoundEnabled(appPrefs.soundEnabled);
@@ -1244,6 +1278,8 @@ void setup() {
   M5Cardputer.begin(cfg, true);
   M5Cardputer.Display.setRotation(SCREEN_ROTATION);
   M5Cardputer.Speaker.setVolume(AUDIO_VOLUME);
+  imuAvailable = M5.Imu.isEnabled();
+  lastImuPollMs = millis();
 
   appPrefs = loadAppPrefs();
   M5Cardputer.Display.setBrightness(appPrefs.brightness);
@@ -1420,6 +1456,7 @@ void loop() {
     if (connected != lastBleConnected) {
       lastBleConnected = connected;
       if (connected) {
+        bleSyncConnectedPeer();
         batteryPct = M5Cardputer.Power.getBatteryLevel();
         bleSetBatteryLevel(batteryPct);
         snprintf(statusText, sizeof(statusText), "BLE Connected");
@@ -1469,6 +1506,14 @@ void loop() {
       if (delta.hasAnyNewPress()) {
         keyRepeat.reset();
         releaseBleHold();
+        if (imuAvailable) {
+          float ax = 0.0f;
+          float ay = 0.0f;
+          float az = 0.0f;
+          if (M5.Imu.getAccel(&ax, &ay, &az)) {
+            imuGesture.noteFaceUpSample(az);
+          }
+        }
 
         if (currentScreen == ScreenState::WIFI_MANUAL) {
           if (delta.tabPressed && wifiManual.step == WifiManualStep::WAIT_PASSWORD) {
@@ -1582,9 +1627,14 @@ void loop() {
                 return;
               }
               releaseBleHold();
-              bleClearBonds();
+              bleClearSlotBond(activeDevice.bleSlot);
               lastBleConnected = false;
-              snprintf(statusText, sizeof(statusText), "Bonds cleared");
+              if (activeDevice.bleSlot > 0) {
+                snprintf(statusText, sizeof(statusText), "Slot %u unpair",
+                         static_cast<unsigned>(activeDevice.bleSlot + 1));
+              } else {
+                snprintf(statusText, sizeof(statusText), "Bonds cleared");
+              }
               renderCurrentScreen();
               delay(10);
               return;
@@ -1662,6 +1712,51 @@ void loop() {
           if (!dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, keyRepeat.necRepeatArmed)) {
             keyRepeat.reset();
           }
+        }
+      }
+    }
+  }
+
+  now = millis();
+  if (imuAvailable && (appPrefs.imuWakeEnabled || appPrefs.flipMuteEnabled) &&
+      hasElapsedMs(now, lastImuPollMs, IMU_POLL_INTERVAL_MS)) {
+    lastImuPollMs = now;
+    float ax = 0.0f;
+    float ay = 0.0f;
+    float az = 0.0f;
+    if (M5.Imu.getAccel(&ax, &ay, &az)) {
+      const ImuGestureEvent evt = imuGesture.update(
+          ax, ay, az, now, displayPowerState != DisplayPowerState::ACTIVE,
+          appPrefs.imuWakeEnabled, appPrefs.flipMuteEnabled);
+      if (evt == ImuGestureEvent::PICKUP_WAKE) {
+        lastActivityMs = now;
+        applyDisplayPower(DisplayPowerState::ACTIVE);
+        renderCurrentScreen();
+      } else if (evt == ImuGestureEvent::FLIP_MUTE && currentScreen == ScreenState::REMOTE &&
+                 !appConfig.devices.empty()) {
+        const Device& dev = appConfig.devices[selectedDevice];
+        bool muted = false;
+        if (dev.mode == DeviceMode::BLE_KEYBOARD) {
+          const IrCommand* tvMute = findHybridCommand(dev, 'm');
+          if (tvMute != nullptr) {
+            muted = transmitCommand(*tvMute, false, "IMU Mute: ");
+          } else if (appPrefs.bleEnabled && bleIsConnected()) {
+            char label[24] = {};
+            muted = bleSendNavKey('m', label, sizeof(label));
+            if (muted) {
+              snprintf(statusText, sizeof(statusText), "IMU: Flip Mute");
+              playClickTone();
+            }
+          }
+        } else if (dev.mode == DeviceMode::IR) {
+          const IrCommand* muteCmd = findCommandInList(dev.commands, 'm');
+          if (muteCmd != nullptr && !muteCmd->isMacro()) {
+            muted = transmitCommand(*muteCmd, false, "IMU Mute: ");
+          }
+        }
+        if (muted) {
+          lastActivityMs = now;
+          renderCurrentScreen();
         }
       }
     }

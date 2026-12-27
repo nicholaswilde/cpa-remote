@@ -668,6 +668,32 @@ void test_wave6_apple_tv_learned_preset() {
   TEST_ASSERT_EQUAL_UINT64(0x5AA5807FULL, findCmdByKey(dev, ';')->code);
 }
 
+void test_wave7_multi_host_ble_slots_json() {
+  static constexpr const char* kJson = R"json({
+    "ble_name": "cpa-remote",
+    "include_defaults": false,
+    "devices": [
+      { "name": "Living ATV", "mode": "ble", "ble_slot": 0, "ble_name": "cpa-living" },
+      { "name": "Bedroom ATV", "mode": "ble", "ble_slot": 2, "ble_name": "  cpa-bedroom  " },
+      { "name": "Bad Slot ATV", "mode": "ble", "ble_slot": 9 }
+    ]
+  })json";
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kJson, &cfg));
+  TEST_ASSERT_EQUAL_UINT(3, cfg.devices.size());
+
+  TEST_ASSERT_EQUAL_UINT8(0, cfg.devices[0].bleSlot);
+  TEST_ASSERT_EQUAL_STRING("cpa-living", cfg.devices[0].bleName.c_str());
+
+  TEST_ASSERT_EQUAL_UINT8(2, cfg.devices[1].bleSlot);
+  TEST_ASSERT_EQUAL_STRING("cpa-bedroom", cfg.devices[1].bleName.c_str());
+
+  // Out-of-range ble_slot clamps to slot 0
+  TEST_ASSERT_EQUAL_UINT8(0, cfg.devices[2].bleSlot);
+  TEST_ASSERT_TRUE(cfg.devices[2].bleName.empty());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -685,5 +711,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave4_protocols_json_and_flipper);
   RUN_TEST(test_wave6_macro_hold_text_parsing);
   RUN_TEST(test_wave6_apple_tv_learned_preset);
+  RUN_TEST(test_wave7_multi_host_ble_slots_json);
   return UNITY_END();
 }

@@ -482,6 +482,10 @@ inline void populateDevicesJson(JsonDocument& doc, const std::vector<Device>& de
     if (device.mode == DeviceMode::BLE_KEYBOARD) {
       devObj["ble_enabled"] = bleEnabled;
       devObj["ble_connected"] = bleConnected;
+      devObj["ble_slot"] = device.bleSlot;
+      if (!device.bleName.empty()) {
+        devObj["ble_name"] = device.bleName;
+      }
     }
 
     JsonArray cmds = devObj["commands"].to<JsonArray>();

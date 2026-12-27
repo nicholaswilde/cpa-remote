@@ -21,6 +21,8 @@ enum class SettingsItem : size_t {
   BRIGHTNESS,
   AUTO_DIM,
   SCREEN_OFF,
+  IMU_WAKE,
+  FLIP_MUTE,
   SOUND,
   IR_LEARN,
   IR_RX_PIN,
@@ -79,6 +81,6 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
 void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct);
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected,
-                    const char* configReloadLabel = "");
+                    const char* configReloadLabel = "", bool imuAvailable = true);
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);
 void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct);

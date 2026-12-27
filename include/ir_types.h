@@ -63,6 +63,8 @@ struct Device {
   std::string subtitle;
   uint16_t accentColor = 0;
   DeviceMode mode = DeviceMode::IR;
+  uint8_t bleSlot = 0;
+  std::string bleName;
   std::vector<IrCommand> commands;
   std::vector<IrCommand> hybridIrCommands;
 };

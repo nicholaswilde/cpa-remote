@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ble_profile_utils.h"
 #include "config.h"
 #include "power_policy.h"
 
@@ -309,7 +310,15 @@ void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, 
 void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const char* statusText,
                      int batteryPct, WifiState wifiState) {
   canvas.fillScreen(Theme::BG);
-  drawStatusBar(typeMode ? "BLE · TYPE" : "BLE · NAV", batteryPct, wifiState);
+  if (device.bleSlot > 0) {
+    char badge[4];
+    char title[24];
+    formatBleSlotBadge(device.bleSlot, badge, sizeof(badge));
+    snprintf(title, sizeof(title), "BLE %s · %s", badge, typeMode ? "TYPE" : "NAV");
+    drawStatusBar(title, batteryPct, wifiState);
+  } else {
+    drawStatusBar(typeMode ? "BLE · TYPE" : "BLE · NAV", batteryPct, wifiState);
+  }
 
   const uint16_t borderColor = connected ? Theme::BATTERY_OK : Theme::BLE_WAIT;
   const uint16_t textColor = connected ? Theme::TEXT : Theme::BLE_WAIT;
@@ -443,7 +452,8 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
 }
 
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
-                    const AppPrefs& prefs, bool bleConnected, const char* configReloadLabel) {
+                    const AppPrefs& prefs, bool bleConnected, const char* configReloadLabel,
+                    bool imuAvailable) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Settings", batteryPct, wifi.state);
 
@@ -520,6 +530,12 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
   const uint16_t reloadColor = isReloaded ? Theme::BATTERY_OK : Theme::ACCENT_SETTINGS;
 
   const char* irRxVal = prefs.irRxPin == GROVE_PIN_G2 ? "G2" : "G1";
+  const char* imuWakeVal = !imuAvailable ? "N/A" : (prefs.imuWakeEnabled ? "ON" : "OFF");
+  const uint16_t imuWakeColor =
+      (imuAvailable && prefs.imuWakeEnabled) ? Theme::BATTERY_OK : Theme::SUBTEXT;
+  const char* flipMuteVal = !imuAvailable ? "N/A" : (prefs.flipMuteEnabled ? "ON" : "OFF");
+  const uint16_t flipMuteColor =
+      (imuAvailable && prefs.flipMuteEnabled) ? Theme::BATTERY_OK : Theme::SUBTEXT;
 
   struct SettingsRow {
     const char* label;
@@ -537,6 +553,8 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       {"Brightness", brightBuf, Theme::ACCENT_SETTINGS},
       {"Auto-Dim", dimBuf, dimColor},
       {"Screen Off", offBuf, offColor},
+      {"IMU Wake", imuWakeVal, imuWakeColor},
+      {"Flip Mute", flipMuteVal, flipMuteColor},
       {"Sound", prefs.soundEnabled ? "ON" : "OFF",
        prefs.soundEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT},
       {"IR Learn", "Start >", Theme::ACCENT_TV},

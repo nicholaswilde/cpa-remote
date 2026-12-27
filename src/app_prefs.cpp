@@ -16,6 +16,8 @@ AppPrefs loadAppPrefs() {
     out.bleEnabled = prefs.getBool("ble_en", BLE_DEFAULT_ENABLED);
     out.wifiTimeoutSec = sanitizeWifiTimeout(prefs.getUShort("wifi_to", WIFI_TIMEOUT_DEFAULT_SEC));
     out.irRxPin = sanitizeIrRxPin(prefs.getUChar("ir_rx", IR_RX_DEFAULT_PIN));
+    out.imuWakeEnabled = prefs.getBool("imu_wk", false);
+    out.flipMuteEnabled = prefs.getBool("imu_fm", false);
     prefs.end();
   }
   return out;
@@ -85,6 +87,22 @@ void saveIrRxPin(uint8_t pin) {
   Preferences prefs;
   if (prefs.begin(APP_NVS_NAMESPACE, false)) {
     prefs.putUChar("ir_rx", sanitizeIrRxPin(pin));
+    prefs.end();
+  }
+}
+
+void saveImuWakeEnabled(bool enabled) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putBool("imu_wk", enabled);
+    prefs.end();
+  }
+}
+
+void saveFlipMuteEnabled(bool enabled) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putBool("imu_fm", enabled);
     prefs.end();
   }
 }
