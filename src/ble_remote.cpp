@@ -94,6 +94,22 @@ bool lookupBleNavKey(char key, bool* isMediaOut, uint8_t* keyCodeOut,
       *mediaKeyOut = &KEY_MEDIA_WWW_HOME;
       *labelOut = "HOME";
       return true;
+    case 'x':
+    case 'X':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_STOP;
+      *labelOut = "STOP";
+      return true;
+    case 'b':
+    case 'B':
+      *keyCodeOut = KEY_LEFT_ARROW;
+      *labelOut = "SCRUB-";
+      return true;
+    case 'f':
+    case 'F':
+      *keyCodeOut = KEY_RIGHT_ARROW;
+      *labelOut = "SCRUB+";
+      return true;
     case ']':
       *isMediaOut = true;
       *mediaKeyOut = &KEY_MEDIA_NEXT_TRACK;
@@ -243,6 +259,15 @@ bool bleSendNavKey(char key, char* labelOut, size_t labelLen) {
     return false;
   }
 
+  if (key == 'r' || key == 'R') {
+    bleReleaseHeldKey();
+    bleKeyboard.write(KEY_MEDIA_WWW_HOME);
+    delay(80);
+    bleKeyboard.write(KEY_MEDIA_WWW_HOME);
+    writeLabel(labelOut, labelLen, "RECENTS");
+    return true;
+  }
+
   bool isMedia = false;
   uint8_t keyCode = 0;
   const MediaKeyReport* mediaKey = nullptr;
@@ -349,4 +374,21 @@ bool bleSendTypeKey(char key, bool fnHeld, char* labelOut, size_t labelLen) {
   }
 
   return false;
+}
+
+bool bleClearTextField(char* labelOut, size_t labelLen) {
+  if (!bleIsConnected()) {
+    return false;
+  }
+
+  bleReleaseHeldKey();
+  bleKeyboard.press(KEY_LEFT_GUI);
+  bleKeyboard.press('a');
+  delay(20);
+  bleKeyboard.release('a');
+  bleKeyboard.release(KEY_LEFT_GUI);
+  delay(20);
+  bleKeyboard.write(KEY_BACKSPACE);
+  writeLabel(labelOut, labelLen, "CLEAR");
+  return true;
 }

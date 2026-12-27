@@ -38,7 +38,11 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack C
 | `Enter` | OK | BLE |
 | `Space` | PLAY/PAUSE | BLE |
 | `Del` | MENU (`Esc`) | BLE |
-| `h` | HOME (hold for Control Center) | BLE |
+| `h` | HOME (double-tap for App Switcher / Recents, hold for Control Center) | BLE |
+| `r` | RECENTS (App Switcher double-tap Home) | BLE |
+| `x` | STOP | BLE |
+| `b` | SCRUB- (rewind / skip back; hold to scrub) | BLE |
+| `f` | SCRUB+ (fast-forward / skip forward; hold to scrub) | BLE |
 | `[` | PREV TRACK | BLE |
 | `]` | NEXT TRACK | BLE |
 | `s` | SEARCH | BLE |
@@ -47,10 +51,11 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack C
 | `m` | MUTE | LG TV IR (`0x20DF906F`) or BLE fallback |
 | `p` | POWER | LG TV IR (`0x20DF10EF`) |
 | `Tab` | Toggle `NAV` / `TYPE` mode | — |
+| `Ctrl + Del` | Clear active text field (`Cmd+A` + `Backspace`, `TYPE` mode) | BLE |
 | `Opt + Del` | Clear BLE bonds (re-pair) | — |
 | `` ` `` | Back to Devices | — |
 
-Holding `Enter`, `h`, `Del`, `Space`, `[`, `]`, `s`, or BLE `m` sends separate HID `press()` / `release()` events (`BLE Hold: <label>` after `500 ms`) so Apple TV long-press actions (Control Center, context menus) work natively. In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text directly into Apple TV search and login fields (`Fn + ; . , /` for arrows, `Fn + Del` for `Esc`). Hybrid IR volume, mute, and power keys apply in `NAV` mode (and work even before BLE connects).
+Holding `Enter`, `h`, `Del`, `Space`, `x`, `b`, `f`, `[`, `]`, `s`, or BLE `m` sends separate HID `press()` / `release()` events (`BLE Hold: <label>` after `500 ms`) so Apple TV long-press actions (Control Center, context menus, timeline scrubbing) work natively. Pressing `r` (or double-tapping `h`, HID Consumer Control `AC Home`) opens the Apple TV App Switcher (Recents), whereas double-pressing `Del` (`MENU` / `Esc`) only sends Back twice. In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text directly into Apple TV search and login fields (`Fn + ; . , /` for arrows, `Fn + Del` for `Esc`, `Ctrl + Del` to clear field). Hybrid IR volume, mute, and power keys apply in `NAV` mode (and work even before BLE connects).
 
 ## :tv: Apple TV (IR) Keybindings
 
@@ -64,6 +69,9 @@ Holding `Enter`, `h`, `Del`, `Space`, `[`, `]`, `s`, or BLE `m` sends separate H
 | `Space` | PLAY/PAUSE | `0x77E1FAC5` |
 | `Del` | MENU | `0x77E1C0C5` |
 | `` ` `` | Back to Devices | — |
+
+> [!NOTE]
+> Apple's IR protocol has no TV/Home code. Double-pressing `Del` (`MENU`) only sends Back twice and does not open App Switcher (Recents). Use **BLE Remote** instead (double-tap `h` for Recents, hold `h` for Control Center).
 
 ## :satellite: LG TV (IR) Keybindings
 
@@ -101,17 +109,21 @@ Modeled after `M5Cardputer-UserDemo`:
 ### Web Portal & Endpoints
 
 - **AP Setup Mode** (`http://192.168.4.1`): Catppuccin Mocha captive portal with async network scanner (`/scan`), clickable SSID picker with RSSI/lock status, password eye toggle, mDNS hostname field, and OTA link (`/update`).
-- **STA Dashboard** (`http://cpa-remote.local` or device IP): Shows SSID, IP, RSSI, mDNS host, and config source, with actions for **Wi-Fi Settings** (`/wifi`), **Config Manager** (`/config`), **Firmware Update** (`/update`), **Reboot to AP Setup Mode** (`/reboot_ap`), and **Forget Wi-Fi & Reset** (`/reset`).
+- **STA Dashboard** (`http://cpa-remote.local` or device IP): Shows SSID, IP, RSSI, mDNS host, and config source, with a **Send Text to Apple TV (BLE)** paste box and actions for **Wi-Fi Settings** (`/wifi`), **Config Manager** (`/config`), **Firmware Update** (`/update`), **Reboot to AP Setup Mode** (`/reboot_ap`), and **Forget Wi-Fi & Reset** (`/reset`).
 - **Web Config Manager** (`/config`): Catppuccin Mocha file manager to list, upload, create, edit, and delete `/cpa-remote.json` and `/remotes/*.ir` / `*.json` on SD (or LittleFS fallback). Saving, uploading, or deleting triggers hot-reload automatically (also available manually on-device via **Settings → Reload Config** or `POST /config/reload`).
 - **Status JSON** (`/api/status`): Returns current version, Wi-Fi state, SSID, IP, RSSI, hostname, AP SSID, config source, and Wi-Fi idle timeout.
 - **Remote Control REST API**:
   - `GET /api/devices`: Lists loaded IR/BLE devices, modes, and available command keys/labels (`transport`: `"ir"` or `"ble"`).
   - `POST /api/send`: Queues a command onto the main loop for safe IR/BLE dispatch. Accepts JSON (`{"device":"LG TV","key":"="}` or `{"device":"Apple TV","label":"PLAY/PAUSE"}`) or form/query parameters. Returns `200` when queued, `400` on invalid request/placeholder, `404` when device/command not found, and `503` when BLE is disabled/disconnected (or queue full).
+  - `POST /api/type`: Queues printable ASCII text (up to `256` chars) to type over BLE HID into the active Apple TV text/search/login field. Accepts JSON (`{"text":"Severance","clear":true,"submit":true}`) or form parameters. Returns `200` when queued, `400` on invalid text/empty request, and `503` when BLE is disabled/disconnected (or queue full).
   ```bash
   curl http://cpa-remote.local/api/devices
   curl -X POST http://cpa-remote.local/api/send \
     -H "Content-Type: application/json" \
     -d '{"device":"LG TV","label":"VOL+"}'
+  curl -X POST http://cpa-remote.local/api/type \
+    -H "Content-Type: application/json" \
+    -d '{"text":"Severance","clear":true,"submit":true}'
   ```
 - **Web OTA** (`/update`): Drag-and-drop update page. Upload **`firmware.bin`** (app image), **not** `cpa-remote-merged.bin`.
 - **Improv Wi-Fi (Serial)**: Provision Wi-Fi credentials directly over USB serial (`115200` baud) using any Improv-compatible web tool.
@@ -183,7 +195,7 @@ See [examples/cpa-remote.json](examples/cpa-remote.json) for a full example:
 - `include_defaults`: merge built-in devices (`true` by default when `devices` is omitted/empty, `false` when `devices` is provided).
 - `devices[]`: `name`, `subtitle`, `mode` (`"ir"`, `"ble"`, or `"macro"`), `accent` (Catppuccin Mocha name like `"blue"`, `"teal"`, `"mauve"`, `"peach"`), `hybrid_ir` (target IR device name or inline command array), and `commands[]`.
 - `commands[]`: `key` (single char or `"enter"`, `"space"`, `"del"`), `label`, `protocol` (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `PANASONIC`/`KASEIKYO`, `JVC`, `DENON`, `SHARP`, `RAW`), `code` (hex string or integer) + `bits`, `freq` + `raw` timing array, or `steps[]` for macros.
-- **Macro `steps[]`**: each object accepts `device` (target device name, defaults to current card), `key` or `label`, and `delay_ms` (wait after step, up to `30000 ms`; standalone delay steps omit `key`/`label`). Sequences execute non-blockingly and can be aborted with `` ` ``.
+- **Macro `steps[]`**: each object accepts `device` (target device name, defaults to current card), `key` or `label`, `hold_ms` (timed BLE key hold-and-release, up to `10000 ms`, e.g., `1200` on `HOME` for tvOS Sleep/Control Center), `text` (printable ASCII string typed over BLE HID, up to `256` chars) with optional `clear` / `submit` booleans, and `delay_ms` (wait after step, up to `30000 ms`; standalone delay steps omit `key`/`label`/`text`). Sequences execute non-blockingly and can be aborted with `` ` ``.
 
 ### Flipper `.ir` Files (`/remotes/*.ir`)
 
@@ -198,6 +210,15 @@ To convert `.ir` files into a `cpa-remote.json` file (with matching protocol enc
 ```bash
 uv run scripts/ir_to_json.py examples/remotes/lg_tv.ir -o cpa-remote.json
 ```
+
+#### Custom Apple TV "Learn Remote" Preset
+
+Stock Apple Aluminum IR (`0x77E1__C5`) only has 7 buttons. To add Stop, Rewind, Fast-Forward, Skip Back/Fwd, Subtitles, and Info over IR without BLE pairing:
+
+1. Copy [examples/remotes/apple_tv_learned.ir](examples/remotes/apple_tv_learned.ir) (unused NEC address `0x5A`, 17 buttons) to `/remotes/apple_tv_learned.ir` on your SD card (or upload via `/config`).
+2. Reload config (**Settings → Reload Config**) and open **apple_tv_learned**.
+3. On Apple TV, open **Settings → Remotes and Devices → Learn Remote** and learn `Up`, `Down`, `Left`, `Right`, `Select`, and `Menu` by pressing `;`, `.`, `,`, `/`, `Enter`, and `Del`.
+4. Select **Set Up Playback Buttons** and learn `Play` (`Space`), `Pause` (`p`), `Stop` (`x`), `Rewind` (`b`), `Fast_Fwd` (`f`), `Skip_Back` (`[`), `Skip_Fwd` (`]`), `Prev_Ch` (`1`), `Next_Ch` (`2`), `Subtitles` (`c`), and `Info` (`i`).
 
 ## :heavy_plus_sign: Adding a Built-In Device
 

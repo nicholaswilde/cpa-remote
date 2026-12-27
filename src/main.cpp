@@ -12,6 +12,7 @@
 #include "ir_learn_utils.h"
 #include "ir_learner.h"
 #include "ir_types.h"
+#include "key_edge_tracker.h"
 #include "macro_runner.h"
 #include "power_policy.h"
 #include "screenshot_utils.h"
@@ -105,7 +106,11 @@ bool pendingUiRefresh = false;
 bool screenDirty = false;
 KeyRepeatState keyRepeat;
 BleHoldState bleHold;
+KeyEdgeTracker keyEdgeTracker;
 MacroRunner macroRunner;
+BleTextTyper bleTextTyper;
+bool bleTextFromMacro = false;
+uint32_t pendingMacroTextDelayMs = 0;
 
 void releaseBleHold() {
   if (bleHold.active) {
@@ -114,9 +119,22 @@ void releaseBleHold() {
   }
 }
 
+void abortActiveMacro() {
+  if (macroRunner.isHolding()) {
+    bleReleaseHeldKey();
+  }
+  macroRunner.abort();
+  if (bleTextFromMacro) {
+    bleTextTyper.abort();
+    bleTextFromMacro = false;
+    pendingMacroTextDelayMs = 0;
+  }
+}
+
 bool isBleHoldableKey(char key) {
   return key == '\n' || key == 'h' || key == 'H' || key == '\b' || key == ' ' || key == '[' ||
-         key == ']' || key == 's' || key == 'S' || key == 'm' || key == 'M';
+         key == ']' || key == 's' || key == 'S' || key == 'm' || key == 'M' || key == 'x' ||
+         key == 'X' || key == 'b' || key == 'B' || key == 'f' || key == 'F';
 }
 
 bool isKeyStillPressed(const Keyboard_Class::KeysState& status, char key) {
@@ -408,7 +426,7 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
 void openSelectedRemote(bool persistToNvs) {
   keyRepeat.reset();
   releaseBleHold();
-  macroRunner.abort();
+  abortActiveMacro();
   currentScreen = ScreenState::REMOTE;
   remotePage = 0;
   if (persistToNvs) {
@@ -446,7 +464,7 @@ bool reloadAppConfig() {
 
   keyRepeat.reset();
   releaseBleHold();
-  macroRunner.abort();
+  abortActiveMacro();
   appConfig = loadDeviceConfig();
   appendSettingsCard(appConfig);
   wifiManager.setConfigSource(configSourceLabel(appConfig.source));
@@ -494,7 +512,27 @@ bool reloadAppConfig() {
   return true;
 }
 
-void executeMacroStep(const MacroStep& step, size_t stepNum, size_t totalSteps) {
+void executeMacroStep(const MacroStep& step, size_t stepNum, size_t totalSteps, bool isHoldStart) {
+  char prefix[20];
+  snprintf(prefix, sizeof(prefix), "M %u/%u: ", static_cast<unsigned>(stepNum),
+           static_cast<unsigned>(totalSteps));
+
+  if (step.hasTextAction()) {
+    if (!appPrefs.bleEnabled || !bleIsConnected()) {
+      snprintf(statusText, sizeof(statusText), "%sBLE Off/Disc", prefix);
+      playErrorTone();
+      renderCurrentScreen();
+      return;
+    }
+    bleTextTyper.start(step.text, step.clearBeforeType, step.submitAfterType, millis());
+    bleTextFromMacro = true;
+    pendingMacroTextDelayMs = step.delayMs;
+    snprintf(statusText, sizeof(statusText), "%sTyping...", prefix);
+    playClickTone();
+    renderCurrentScreen();
+    return;
+  }
+
   const std::string targetDevice = step.device.empty() ? macroRunner.ownerDevice() : step.device;
   std::string keySpec;
   if (step.key != 0) {
@@ -505,10 +543,6 @@ void executeMacroStep(const MacroStep& step, size_t stepNum, size_t totalSteps) 
   const ApiSendResolveStatus status = resolveRemoteApiCommand(
       appConfig.devices, appPrefs.bleEnabled, bleIsConnected(), targetDevice, keySpec, step.label,
       &req, &err, false);
-
-  char prefix[20];
-  snprintf(prefix, sizeof(prefix), "M %u/%u: ", static_cast<unsigned>(stepNum),
-           static_cast<unsigned>(totalSteps));
 
   if (status != ApiSendResolveStatus::OK) {
     snprintf(statusText, sizeof(statusText), "%s%.22s", prefix,
@@ -522,7 +556,16 @@ void executeMacroStep(const MacroStep& step, size_t stepNum, size_t totalSteps) 
     transmitCommand(req.irCommand, false, prefix);
   } else if (req.transport == ApiCommandTransport::BLE_NAV) {
     char label[24] = {};
-    if (bleSendNavKey(req.key, label, sizeof(label))) {
+    if (isHoldStart) {
+      if (blePressNavKey(req.key, label, sizeof(label))) {
+        snprintf(statusText, sizeof(statusText), "%sHold %.16s", prefix, label);
+        playClickTone();
+      } else {
+        abortActiveMacro();
+        snprintf(statusText, sizeof(statusText), "%sBLE Fail", prefix);
+        playErrorTone();
+      }
+    } else if (bleSendNavKey(req.key, label, sizeof(label))) {
       setStatus(prefix, label);
       playClickTone();
     } else {
@@ -568,6 +611,16 @@ void executeApiSendRequest(const RemoteSendRequest& req) {
     macroRunner.start(req.label, req.deviceName, req.irCommand.macroSteps, millis());
     setStatus("API Macro: ", req.label.c_str());
     playClickTone();
+  } else if (req.transport == ApiCommandTransport::BLE_TYPE_TEXT) {
+    if (appPrefs.bleEnabled && bleIsConnected()) {
+      bleTextTyper.start(req.text, req.clearBeforeType, req.submitAfterType, millis());
+      bleTextFromMacro = false;
+      snprintf(statusText, sizeof(statusText), "API: Typing...");
+      playClickTone();
+    } else {
+      snprintf(statusText, sizeof(statusText), "API: BLE Off/Disc");
+      playErrorTone();
+    }
   } else if (req.transport == ApiCommandTransport::IR) {
     transmitCommand(req.irCommand, false, "API: ");
   } else if (appPrefs.bleEnabled && bleIsConnected()) {
@@ -855,6 +908,13 @@ void handleKey(char key, bool fnHeld) {
           appPrefs.bleEnabled = !appPrefs.bleEnabled;
           saveBleEnabled(appPrefs.bleEnabled);
           if (!appPrefs.bleEnabled) {
+            if (macroRunner.isHolding()) {
+              bleReleaseHeldKey();
+            }
+            if (bleTextTyper.isActive()) {
+              bleTextTyper.abort();
+              bleTextFromMacro = false;
+            }
             bleDisable();
             lastBleConnected = false;
           }
@@ -955,8 +1015,18 @@ void handleKey(char key, bool fnHeld) {
   if (macroRunner.isActive()) {
     if (key == '`' || key == 0x1B) {
       const std::string abortedLabel = macroRunner.label();
-      macroRunner.abort();
+      abortActiveMacro();
       snprintf(statusText, sizeof(statusText), "Aborted: %.28s", abortedLabel.c_str());
+      playErrorTone();
+      renderCurrentScreen();
+    }
+    return;
+  }
+  if (bleTextTyper.isActive()) {
+    if (key == '`' || key == 0x1B) {
+      bleTextTyper.abort();
+      bleTextFromMacro = false;
+      snprintf(statusText, sizeof(statusText), "Typing aborted");
       playErrorTone();
       renderCurrentScreen();
     }
@@ -1042,7 +1112,7 @@ void applySerialScreenTarget(const SerialCommand& cmd) {
   applyDisplayPower(DisplayPowerState::ACTIVE);
   keyRepeat.reset();
   releaseBleHold();
-  macroRunner.abort();
+  abortActiveMacro();
 
   if (currentScreen == ScreenState::IR_LEARN && irLearnIsActive()) {
     irLearnEnd();
@@ -1213,7 +1283,7 @@ void loop() {
   wifiManager.update();
 
   const WifiState currentWifiState = wifiManager.getState();
-  const uint32_t now = millis();
+  uint32_t now = millis();
   if (pendingUiRefresh) {
     pendingUiRefresh = false;
     renderCurrentScreen();
@@ -1226,11 +1296,40 @@ void loop() {
   }
   RemoteSendRequest apiReq;
   if (now - lastApiSendMs >= API_SEND_MIN_GAP_MS && !macroRunner.isActive() &&
-      wifiManager.popQueuedCommand(&apiReq)) {
+      !bleTextTyper.isActive() && wifiManager.popQueuedCommand(&apiReq)) {
     lastApiSendMs = now;
     executeApiSendRequest(apiReq);
   }
-  if (macroRunner.isActive()) {
+  if (bleTextTyper.isActive()) {
+    lastActivityMs = now;
+    if (!appPrefs.bleEnabled || !bleIsConnected()) {
+      bleTextTyper.abort();
+      bleTextFromMacro = false;
+      snprintf(statusText, sizeof(statusText), "BLE Type: Disc");
+      playErrorTone();
+      renderCurrentScreen();
+    } else {
+      char ch = 0;
+      const BleTextTickAction action = bleTextTyper.tick(now, &ch);
+      if (action == BleTextTickAction::CLEAR_FIELD) {
+        bleClearTextField();
+      } else if (action == BleTextTickAction::SEND_CHAR) {
+        bleSendTypeKey(ch, false, nullptr, 0);
+      } else if (action == BleTextTickAction::SUBMIT_ENTER) {
+        bleSendTypeKey('\n', false, nullptr, 0);
+      } else if (action == BleTextTickAction::COMPLETED) {
+        if (bleTextFromMacro) {
+          bleTextFromMacro = false;
+          macroRunner.delayNextStepFrom(now, pendingMacroTextDelayMs);
+          pendingMacroTextDelayMs = 0;
+        } else {
+          snprintf(statusText, sizeof(statusText), "API: Typed");
+          renderCurrentScreen();
+        }
+      }
+    }
+  }
+  if (macroRunner.isActive() && !bleTextTyper.isActive()) {
     lastActivityMs = now;
     MacroStep step;
     size_t stepNum = 0;
@@ -1238,7 +1337,14 @@ void loop() {
     const std::string runningLabel = macroRunner.label();
     const MacroTickResult tick = macroRunner.tick(now, &step, &stepNum, &totalSteps);
     if (tick == MacroTickResult::RUN_STEP) {
-      executeMacroStep(step, stepNum, totalSteps);
+      executeMacroStep(step, stepNum, totalSteps, false);
+    } else if (tick == MacroTickResult::HOLD_START) {
+      executeMacroStep(step, stepNum, totalSteps, true);
+    } else if (tick == MacroTickResult::HOLD_RELEASE) {
+      bleReleaseHeldKey();
+      snprintf(statusText, sizeof(statusText), "M %u/%u: Done Hold",
+               static_cast<unsigned>(stepNum), static_cast<unsigned>(totalSteps));
+      renderCurrentScreen();
     } else if (tick == MacroTickResult::COMPLETED) {
       setStatus("Done: ", runningLabel.c_str());
       renderCurrentScreen();
@@ -1314,10 +1420,19 @@ void loop() {
     if (connected != lastBleConnected) {
       lastBleConnected = connected;
       if (connected) {
+        batteryPct = M5Cardputer.Power.getBatteryLevel();
+        bleSetBatteryLevel(batteryPct);
         snprintf(statusText, sizeof(statusText), "BLE Connected");
       } else {
         keyRepeat.reset();
         releaseBleHold();
+        if (macroRunner.isHolding()) {
+          bleReleaseHeldKey();
+        }
+        if (bleTextTyper.isActive()) {
+          bleTextTyper.abort();
+          bleTextFromMacro = false;
+        }
         setPairPrompt();
       }
       renderCurrentScreen();
@@ -1327,11 +1442,18 @@ void loop() {
   if (M5Cardputer.Keyboard.isChange()) {
     lastActivityMs = now;
     if (!M5Cardputer.Keyboard.isPressed()) {
+      keyEdgeTracker.reset();
       keyRepeat.reset();
       releaseBleHold();
     } else {
-      keyRepeat.reset();
-      releaseBleHold();
+      const auto status = M5Cardputer.Keyboard.keysState();
+      KeyEdgeSnapshot snap;
+      snap.tab = status.tab;
+      snap.del = status.del;
+      snap.enter = status.enter;
+      snap.hidKeys = status.hid_keys;
+      snap.word = status.word;
+      const KeyEdgeDelta delta = keyEdgeTracker.update(snap);
       if (currentScreen == ScreenState::WIFI || currentScreen == ScreenState::WIFI_MANUAL) {
         wifiManager.touchActivity();
       }
@@ -1343,124 +1465,156 @@ void loop() {
       if (displayPowerState == DisplayPowerState::DIMMED) {
         applyDisplayPower(DisplayPowerState::ACTIVE);
       }
-      const auto status = M5Cardputer.Keyboard.keysState();
 
-      if (currentScreen == ScreenState::WIFI_MANUAL) {
-        if (status.tab && wifiManual.step == WifiManualStep::WAIT_PASSWORD) {
-          wifiManual.maskPassword = !wifiManual.maskPassword;
-          renderCurrentScreen();
-          delay(wifiManager.isActiveServer() ? 2 : 10);
-          return;
-        }
-        if (status.fn && status.del &&
-            (wifiManual.step == WifiManualStep::WAIT_SSID ||
-             wifiManual.step == WifiManualStep::WAIT_PASSWORD)) {
-          wifiManual.inputBuffer.clear();
-          wifiManual.cursorVisible = true;
-          lastCursorBlinkMs = millis();
-          renderCurrentScreen();
-          delay(wifiManager.isActiveServer() ? 2 : 10);
-          return;
-        }
-      }
+      if (delta.hasAnyNewPress()) {
+        keyRepeat.reset();
+        releaseBleHold();
 
-      if (currentScreen == ScreenState::IR_LEARN) {
-        if (status.tab) {
-          if (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME) {
-            irLearnView.rxPin =
-                irLearnView.rxPin == GROVE_PIN_G1 ? GROVE_PIN_G2 : GROVE_PIN_G1;
-            appPrefs.irRxPin = irLearnView.rxPin;
-            saveIrRxPin(appPrefs.irRxPin);
+        if (currentScreen == ScreenState::WIFI_MANUAL) {
+          if (delta.tabPressed && wifiManual.step == WifiManualStep::WAIT_PASSWORD) {
+            wifiManual.maskPassword = !wifiManual.maskPassword;
             renderCurrentScreen();
             delay(wifiManager.isActiveServer() ? 2 : 10);
             return;
           }
-          if (irLearnView.step == IrLearnStep::NAME_BUTTON) {
-            IrCommand testCmd;
-            if (capturedSignalToIrCommand(pendingCapture, &testCmd)) {
-              transmitCommand(testCmd, false, "Test: ");
-            } else {
-              playErrorTone();
-            }
+          if (status.fn && delta.delPressed &&
+              (wifiManual.step == WifiManualStep::WAIT_SSID ||
+               wifiManual.step == WifiManualStep::WAIT_PASSWORD)) {
+            wifiManual.inputBuffer.clear();
+            wifiManual.cursorVisible = true;
+            lastCursorBlinkMs = millis();
+            renderCurrentScreen();
             delay(wifiManager.isActiveServer() ? 2 : 10);
             return;
           }
         }
-        if (status.fn && status.del &&
-            (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME ||
-             irLearnView.step == IrLearnStep::NAME_BUTTON)) {
-          irLearnView.inputBuffer.clear();
-          irLearnView.cursorVisible = true;
-          lastCursorBlinkMs = millis();
-          renderCurrentScreen();
-          delay(wifiManager.isActiveServer() ? 2 : 10);
-          return;
-        }
-      }
 
-      if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty()) {
-        const Device& activeDevice = appConfig.devices[selectedDevice];
-        if (activeDevice.mode == DeviceMode::BLE_KEYBOARD) {
-          if (status.tab) {
-            if (!appPrefs.bleEnabled) {
-              snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
-              playErrorTone();
+        if (currentScreen == ScreenState::IR_LEARN) {
+          if (delta.tabPressed) {
+            if (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME) {
+              irLearnView.rxPin =
+                  irLearnView.rxPin == GROVE_PIN_G1 ? GROVE_PIN_G2 : GROVE_PIN_G1;
+              appPrefs.irRxPin = irLearnView.rxPin;
+              saveIrRxPin(appPrefs.irRxPin);
+              renderCurrentScreen();
+              delay(wifiManager.isActiveServer() ? 2 : 10);
+              return;
+            }
+            if (irLearnView.step == IrLearnStep::NAME_BUTTON) {
+              IrCommand testCmd;
+              if (capturedSignalToIrCommand(pendingCapture, &testCmd)) {
+                transmitCommand(testCmd, false, "Test: ");
+              } else {
+                playErrorTone();
+              }
+              delay(wifiManager.isActiveServer() ? 2 : 10);
+              return;
+            }
+          }
+          if (status.fn && delta.delPressed &&
+              (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME ||
+               irLearnView.step == IrLearnStep::NAME_BUTTON)) {
+            irLearnView.inputBuffer.clear();
+            irLearnView.cursorVisible = true;
+            lastCursorBlinkMs = millis();
+            renderCurrentScreen();
+            delay(wifiManager.isActiveServer() ? 2 : 10);
+            return;
+          }
+        }
+
+        if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty()) {
+          const Device& activeDevice = appConfig.devices[selectedDevice];
+          if (activeDevice.mode == DeviceMode::BLE_KEYBOARD) {
+            if (delta.tabPressed) {
+              if (!appPrefs.bleEnabled) {
+                snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
+                playErrorTone();
+                renderCurrentScreen();
+                delay(10);
+                return;
+              }
+              releaseBleHold();
+              bleTypeMode = !bleTypeMode;
+              if (bleIsConnected()) {
+                snprintf(statusText, sizeof(statusText), "%s",
+                         bleTypeMode ? "Type mode" : "Nav mode");
+              } else {
+                setPairPrompt();
+              }
               renderCurrentScreen();
               delay(10);
               return;
             }
-            releaseBleHold();
-            bleTypeMode = !bleTypeMode;
-            if (bleIsConnected()) {
-              snprintf(statusText, sizeof(statusText), "%s",
-                       bleTypeMode ? "Type mode" : "Nav mode");
-            } else {
-              setPairPrompt();
-            }
-            renderCurrentScreen();
-            delay(10);
-            return;
-          }
-          if (status.opt && status.del) {
-            if (!appPrefs.bleEnabled) {
-              snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
-              playErrorTone();
+            if (bleTypeMode && status.ctrl && delta.delPressed) {
+              if (!appPrefs.bleEnabled) {
+                snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
+                playErrorTone();
+                renderCurrentScreen();
+                delay(10);
+                return;
+              }
+              if (!bleIsConnected()) {
+                setPairPrompt();
+                playErrorTone();
+                renderCurrentScreen();
+                delay(10);
+                return;
+              }
+              releaseBleHold();
+              char label[24] = {};
+              if (bleClearTextField(label, sizeof(label))) {
+                setStatus("BLE: ", label);
+                playClickTone();
+              } else {
+                playErrorTone();
+              }
               renderCurrentScreen();
               delay(10);
               return;
             }
-            releaseBleHold();
-            bleClearBonds();
-            lastBleConnected = false;
-            snprintf(statusText, sizeof(statusText), "Bonds cleared");
+            if (status.opt && delta.delPressed) {
+              if (!appPrefs.bleEnabled) {
+                snprintf(statusText, sizeof(statusText), "BLE Off (Settings)");
+                playErrorTone();
+                renderCurrentScreen();
+                delay(10);
+                return;
+              }
+              releaseBleHold();
+              bleClearBonds();
+              lastBleConnected = false;
+              snprintf(statusText, sizeof(statusText), "Bonds cleared");
+              renderCurrentScreen();
+              delay(10);
+              return;
+            }
+          } else if (delta.tabPressed && activeDevice.commands.size() > COMMANDS_PER_PAGE) {
+            const size_t totalPages =
+                (activeDevice.commands.size() + COMMANDS_PER_PAGE - 1) / COMMANDS_PER_PAGE;
+            remotePage = (remotePage + 1) % totalPages;
             renderCurrentScreen();
             delay(10);
             return;
           }
-        } else if (status.tab && activeDevice.commands.size() > COMMANDS_PER_PAGE) {
-          const size_t totalPages =
-              (activeDevice.commands.size() + COMMANDS_PER_PAGE - 1) / COMMANDS_PER_PAGE;
-          remotePage = (remotePage + 1) % totalPages;
-          renderCurrentScreen();
-          delay(10);
-          return;
         }
-      }
 
-      // Note: M5Cardputer puts ' ' into status.word in addition to setting status.space,
-      // so only dispatch printable keys (including space) via status.word to avoid double-fire.
-      if (status.enter) {
-        handleKey('\n', status.fn);
-      }
-      if (status.del) {
-        handleKey('\b', status.fn);
-      }
-      for (char c : status.word) {
-        handleKey(c, status.fn);
+        // Note: M5Cardputer puts ' ' into status.word in addition to setting status.space,
+        // so only dispatch printable keys (including space) via status.word to avoid double-fire.
+        if (delta.enterPressed) {
+          handleKey('\n', status.fn);
+        }
+        if (delta.delPressed) {
+          handleKey('\b', status.fn);
+        }
+        for (char c : delta.newlyPressedWord) {
+          handleKey(c, status.fn);
+        }
       }
     }
   }
 
+  now = millis();
   if (bleHold.active) {
     if (currentScreen != ScreenState::REMOTE || appConfig.devices.empty() || !bleIsConnected() ||
         !M5Cardputer.Keyboard.isPressed()) {
@@ -1471,7 +1625,7 @@ void loop() {
         releaseBleHold();
       } else {
         lastActivityMs = now;
-        if (!bleHold.longPressShown && now - bleHold.pressedAtMs >= BLE_LONG_PRESS_MS) {
+        if (!bleHold.longPressShown && hasElapsedMs(now, bleHold.pressedAtMs, BLE_LONG_PRESS_MS)) {
           bleHold.longPressShown = true;
           setStatus("BLE Hold: ", bleHold.label);
           renderCurrentScreen();
@@ -1494,7 +1648,7 @@ void loop() {
       } else {
         lastActivityMs = now;
         if (!keyRepeat.repeating) {
-          if (now - keyRepeat.pressedAtMs >= KEY_REPEAT_DELAY_MS) {
+          if (hasElapsedMs(now, keyRepeat.pressedAtMs, KEY_REPEAT_DELAY_MS)) {
             keyRepeat.repeating = true;
             keyRepeat.lastRepeatMs = now;
             if (dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, false)) {
@@ -1503,7 +1657,7 @@ void loop() {
               keyRepeat.reset();
             }
           }
-        } else if (now - keyRepeat.lastRepeatMs >= KEY_REPEAT_INTERVAL_MS) {
+        } else if (hasElapsedMs(now, keyRepeat.lastRepeatMs, KEY_REPEAT_INTERVAL_MS)) {
           keyRepeat.lastRepeatMs = now;
           if (!dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, keyRepeat.necRepeatArmed)) {
             keyRepeat.reset();
@@ -1513,6 +1667,7 @@ void loop() {
     }
   }
 
+  now = millis();
   applyDisplayPower(evaluateDisplayPower(now, lastActivityMs, appPrefs.dimTimeoutSec,
                                          appPrefs.offTimeoutSec));
 

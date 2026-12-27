@@ -99,6 +99,30 @@ def test_parse_example_lg_tv_ir() -> None:
     assert by_key["i"]["code"] == "0x20DFD02F"
 
 
+def test_parse_example_apple_tv_learned_ir() -> None:
+    path = REPO_ROOT / "examples" / "remotes" / "apple_tv_learned.ir"
+    device = ir_to_json.parse_ir_file(path, "blue", 32)
+    assert device is not None
+    commands = device["commands"]
+    assert len(commands) == 17
+
+    keys = [cmd["key"] for cmd in commands]
+    assert len(set(keys)) == 17
+    assert set(keys) == {
+        ";", ".", ",", "/", "enter", "del", "space",
+        "p", "x", "b", "f", "[", "]", "1", "2", "c", "i",
+    }
+    codes = [cmd["code"] for cmd in commands]
+    assert len(set(codes)) == 17
+    for cmd in commands:
+        assert cmd["protocol"] == "NEC"
+        assert cmd["bits"] == 32
+        assert cmd["code"].startswith("0x5AA5")
+
+    by_key = {cmd["key"]: cmd for cmd in commands}
+    assert by_key[";"]["code"] == "0x5AA5807F"
+
+
 def test_parse_ir_file_key_override_raw_and_limits(tmp_path: Path) -> None:
     ir_file = tmp_path / "mixed_device.ir"
     timings = " ".join(["500"] * 600)

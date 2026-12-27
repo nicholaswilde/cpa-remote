@@ -1,0 +1,126 @@
+Filetype: IR signals file
+Version: 1
+#
+# Apple TV Custom "Learn Remote" Preset (NEC address 0x5A)
+# Pair on tvOS: Settings -> Remotes and Devices -> Learn Remote
+#   1. Learn Up, Down, Left, Right, Select, Menu
+#   2. Select "Set Up Playback Buttons" to learn Play..Info
+#
+name: Up
+key: ;
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 01 00 00 00
+#
+name: Down
+key: .
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 02 00 00 00
+#
+name: Left
+key: ,
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 03 00 00 00
+#
+name: Right
+key: /
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 04 00 00 00
+#
+name: Select
+key: enter
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 05 00 00 00
+#
+name: Menu
+key: del
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 06 00 00 00
+#
+name: Play
+key: space
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 07 00 00 00
+#
+name: Pause
+key: p
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 08 00 00 00
+#
+name: Stop
+key: x
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 09 00 00 00
+#
+name: Rewind
+key: b
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 0A 00 00 00
+#
+name: Fast_Fwd
+key: f
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 0B 00 00 00
+#
+name: Skip_Back
+key: [
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 0C 00 00 00
+#
+name: Skip_Fwd
+key: ]
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 0D 00 00 00
+#
+name: Prev_Ch
+key: 1
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 0E 00 00 00
+#
+name: Next_Ch
+key: 2
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 0F 00 00 00
+#
+name: Subtitles
+key: c
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 10 00 00 00
+#
+name: Info
+key: i
+type: parsed
+protocol: NEC
+address: 5A 00 00 00
+command: 11 00 00 00

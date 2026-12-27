@@ -15,3 +15,4 @@ bool blePressNavKey(char key, char* labelOut, size_t labelLen);
 void bleReleaseHeldKey();
 bool bleHasHeldKey();
 bool bleSendTypeKey(char key, bool fnHeld, char* labelOut, size_t labelLen);
+bool bleClearTextField(char* labelOut = nullptr, size_t labelLen = 0);

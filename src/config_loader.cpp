@@ -543,6 +543,25 @@ bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
         step.delayMs = static_cast<uint32_t>(delayVal > MAX_MACRO_DELAY_MS ? MAX_MACRO_DELAY_MS
                                                                            : delayVal);
       }
+      uint64_t holdVal = 0;
+      if (parseUint64Variant(stepObj["hold_ms"], &holdVal)) {
+        step.holdMs =
+            static_cast<uint32_t>(holdVal > MAX_MACRO_HOLD_MS ? MAX_MACRO_HOLD_MS : holdVal);
+      }
+      if (stepObj["clear"].is<bool>()) {
+        step.clearBeforeType = stepObj["clear"].as<bool>();
+      }
+      if (stepObj["submit"].is<bool>()) {
+        step.submitAfterType = stepObj["submit"].as<bool>();
+      }
+      const char* stepTextStr = stepObj["text"].as<const char*>();
+      if (stepTextStr != nullptr && stepTextStr[0] != '\0') {
+        const std::string textVal(stepTextStr);
+        if (!validateBleTypeText(textVal)) {
+          continue;
+        }
+        step.text = textVal;
+      }
       if (step.hasAction() || step.delayMs > 0) {
         cmd.macroSteps.push_back(std::move(step));
       }

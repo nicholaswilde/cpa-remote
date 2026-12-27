@@ -33,6 +33,7 @@ enum class ApiCommandTransport {
   IR,
   BLE_NAV,
   MACRO,
+  BLE_TYPE_TEXT,
 };
 
 struct RemoteSendRequest {
@@ -41,6 +42,9 @@ struct RemoteSendRequest {
   std::string label;
   char key = 0;
   IrCommand irCommand;
+  std::string text;
+  bool clearBeforeType = false;
+  bool submitAfterType = false;
 };
 
 struct WifiAppHooks {

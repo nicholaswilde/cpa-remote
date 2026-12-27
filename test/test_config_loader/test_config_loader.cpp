@@ -1,5 +1,7 @@
 #include <unity.h>
 
+#include <stdio.h>
+
 #include <string>
 #include <vector>
 
@@ -575,6 +577,97 @@ void test_wave4_protocols_json_and_flipper() {
   TEST_ASSERT_EQUAL_UINT16(20, findCmdByLabel(irDev, "Sirc20")->bits);
 }
 
+void test_wave6_macro_hold_text_parsing() {
+  static constexpr const char* kJson = R"json({
+    "include_defaults": false,
+    "devices": [
+      {
+        "name": "Activities",
+        "mode": "macro",
+        "commands": [
+          {
+            "key": "1",
+            "label": "Sleep",
+            "steps": [
+              { "device": "BLE Remote", "label": "HOME", "hold_ms": 1200, "delay_ms": 400 },
+              { "device": "BLE Remote", "label": "HOME", "hold_ms": 99999 },
+              { "text": "caf\u00e9" },
+              { "text": "Severance", "clear": true, "submit": true, "delay_ms": 250 },
+              { "clear": true },
+              { "device": "LG TV", "label": "POWER" }
+            ]
+          }
+        ]
+      }
+    ]
+  })json";
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kJson, &cfg));
+  TEST_ASSERT_EQUAL_UINT(1, cfg.devices.size());
+  const IrCommand* macro = findCmdByKey(cfg.devices[0], '1');
+  TEST_ASSERT_NOT_NULL(macro);
+  TEST_ASSERT_TRUE(macro->isMacro());
+  // Non-ASCII text step is skipped.
+  TEST_ASSERT_EQUAL_UINT(5, macro->macroSteps.size());
+
+  const MacroStep& s0 = macro->macroSteps[0];
+  TEST_ASSERT_EQUAL_UINT32(1200, s0.holdMs);
+  TEST_ASSERT_EQUAL_UINT32(400, s0.delayMs);
+  TEST_ASSERT_FALSE(s0.hasTextAction());
+
+  TEST_ASSERT_EQUAL_UINT32(MAX_MACRO_HOLD_MS, macro->macroSteps[1].holdMs);
+
+  const MacroStep& s2 = macro->macroSteps[2];
+  TEST_ASSERT_EQUAL_STRING("Severance", s2.text.c_str());
+  TEST_ASSERT_TRUE(s2.clearBeforeType);
+  TEST_ASSERT_TRUE(s2.submitAfterType);
+  TEST_ASSERT_EQUAL_UINT32(250, s2.delayMs);
+  TEST_ASSERT_TRUE(s2.hasAction());
+
+  const MacroStep& s3 = macro->macroSteps[3];
+  TEST_ASSERT_TRUE(s3.text.empty());
+  TEST_ASSERT_TRUE(s3.clearBeforeType);
+  TEST_ASSERT_TRUE(s3.hasTextAction());
+
+  TEST_ASSERT_EQUAL_STRING("POWER", macro->macroSteps[4].label.c_str());
+}
+
+void test_wave6_apple_tv_learned_preset() {
+  FILE* fp = fopen("examples/remotes/apple_tv_learned.ir", "rb");
+  TEST_ASSERT_NOT_NULL_MESSAGE(fp, "run tests from repo root");
+  std::string text;
+  char buf[512];
+  size_t n = 0;
+  while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
+    text.append(buf, n);
+  }
+  fclose(fp);
+
+  Device dev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(text.c_str(), "/remotes/apple_tv_learned.ir", &dev));
+  TEST_ASSERT_EQUAL_UINT(17, dev.commands.size());
+
+  const char expectedKeys[] = {';', '.', ',', '/', '\n', '\b', ' ', 'p', 'x',
+                               'b', 'f', '[', ']', '1',  '2',  'c', 'i'};
+  for (char k : expectedKeys) {
+    const IrCommand* cmd = findCmdByKey(dev, k);
+    TEST_ASSERT_NOT_NULL(cmd);
+    TEST_ASSERT_EQUAL(IrProtocol::NEC, cmd->protocol);
+    TEST_ASSERT_EQUAL_UINT16(32, cmd->bits);
+    TEST_ASSERT_TRUE(cmd->hasSignal());
+    // Address 0x5A -> reversed 0x5A, inverse 0xA5
+    TEST_ASSERT_EQUAL_UINT64(0x5AA5ULL, (cmd->code >> 16) & 0xFFFFULL);
+  }
+  for (size_t i = 0; i < dev.commands.size(); ++i) {
+    for (size_t j = i + 1; j < dev.commands.size(); ++j) {
+      TEST_ASSERT_NOT_EQUAL(dev.commands[i].key, dev.commands[j].key);
+      TEST_ASSERT_NOT_EQUAL(dev.commands[i].code, dev.commands[j].code);
+    }
+  }
+  TEST_ASSERT_EQUAL_UINT64(0x5AA5807FULL, findCmdByKey(dev, ';')->code);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -590,5 +683,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_flipper_ir_key_override_reserves_before_auto);
   RUN_TEST(test_startup_device_resolution);
   RUN_TEST(test_wave4_protocols_json_and_flipper);
+  RUN_TEST(test_wave6_macro_hold_text_parsing);
+  RUN_TEST(test_wave6_apple_tv_learned_preset);
   return UNITY_END();
 }

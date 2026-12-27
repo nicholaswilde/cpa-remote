@@ -170,6 +170,15 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
 .btn-reboot-ap:hover { background: #b4befe; }
 .btn-reset { background: #f38ba8; margin-bottom: 0; }
 .btn-reset:hover { background: #eba0ac; }
+.type-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 14px; margin-bottom: 18px; text-align: left; }
+.type-title { font-size: 13px; font-weight: 600; color: #94e2d5; margin: 0 0 8px 0; }
+.type-input { width: 100%; box-sizing: border-box; background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; border-radius: 6px; padding: 10px 12px; font-size: 14px; font-family: inherit; margin-bottom: 10px; }
+.type-input:focus { outline: none; border-color: #94e2d5; }
+.type-opts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #a6adc8; margin-bottom: 10px; }
+.type-opts label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.btn-type { background: #94e2d5; margin-bottom: 0; padding: 11px; font-size: 14px; }
+.btn-type:hover { background: #a6e3a1; }
+.type-status { font-size: 12px; margin: 8px 0 0 0; min-height: 16px; color: #a6adc8; }
 .footer { margin-top: 24px; margin-bottom: 0; font-size: 13px; color: #7f849c; }
 .footer a { color: #89b4fa; text-decoration: none; }
 </style>
@@ -185,6 +194,18 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
     <div class="info-row"><span class="info-key">Hostname</span><span class="info-val">http://%HOSTNAME%.local</span></div>
     <div class="info-row"><span class="info-key">Config Source</span><span class="info-val">%CONFIG_SOURCE%</span></div>
   </div>
+  <div class="type-box">
+    <p class="type-title">Send Text to Apple TV (BLE)</p>
+    <form onsubmit="return sendAtvText(event);">
+      <input type="text" id="atv-text" class="type-input" maxlength="256" placeholder="Search, password, or URL (ASCII)" autocomplete="off" spellcheck="false">
+      <div class="type-opts">
+        <label><input type="checkbox" id="atv-clear"> Clear field first</label>
+        <label><input type="checkbox" id="atv-submit"> Press Enter</label>
+      </div>
+      <button type="submit" id="atv-btn" class="btn btn-type">Send Text</button>
+    </form>
+    <p id="atv-status" class="type-status"></p>
+  </div>
   <a href="/wifi" class="btn btn-settings">Wi-Fi Settings</a>
   <a href="/config" class="btn btn-config">Config Manager</a>
   <a href="/update" class="btn btn-update">Firmware Update</a>
@@ -197,6 +218,44 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
   <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
 </div>
 <script>
+function sendAtvText(e) {
+  if (e) e.preventDefault();
+  var input = document.getElementById('atv-text');
+  var clearEl = document.getElementById('atv-clear');
+  var submitEl = document.getElementById('atv-submit');
+  var btn = document.getElementById('atv-btn');
+  var status = document.getElementById('atv-status');
+  var payload = {
+    text: input ? input.value : '',
+    clear: clearEl ? clearEl.checked : false,
+    submit: submitEl ? submitEl.checked : false
+  };
+  if (btn) btn.disabled = true;
+  if (status) { status.style.color = '#a6adc8'; status.textContent = 'Sending...'; }
+  fetch('/api/type', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (btn) btn.disabled = false;
+      if (!status) return;
+      if (res.ok && res.data && res.data.ok) {
+        status.style.color = '#a6e3a1';
+        status.textContent = 'Queued (' + res.data.length + ' chars)';
+        if (input) input.value = '';
+      } else {
+        status.style.color = '#f38ba8';
+        status.textContent = (res.data && res.data.error) ? res.data.error : 'Failed to send';
+      }
+    })
+    .catch(function() {
+      if (btn) btn.disabled = false;
+      if (status) { status.style.color = '#f38ba8'; status.textContent = 'Network error'; }
+    });
+  return false;
+}
 function submitAction(e, form, msg) {
   if (!confirm(msg)) {
     if (e) e.preventDefault();

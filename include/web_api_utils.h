@@ -14,6 +14,9 @@
 
 constexpr size_t MAX_CONFIG_FILE_BYTES = 65536;
 constexpr size_t REMOTE_API_QUEUE_CAPACITY = 8;
+constexpr size_t MAX_BLE_TYPE_TEXT_LEN = 256;
+constexpr uint32_t BLE_TYPE_CHAR_INTERVAL_MS = 18;
+constexpr uint32_t BLE_TYPE_CLEAR_SETTLE_MS = 60;
 
 namespace web_api_detail {
 
@@ -128,6 +131,26 @@ inline bool canonicalBleNavKey(char key, char* canonicalKeyOut, const char** can
       mapped = 'h';
       label = "HOME";
       break;
+    case 'r':
+    case 'R':
+      mapped = 'r';
+      label = "RECENTS";
+      break;
+    case 'x':
+    case 'X':
+      mapped = 'x';
+      label = "STOP";
+      break;
+    case 'b':
+    case 'B':
+      mapped = 'b';
+      label = "SCRUB-";
+      break;
+    case 'f':
+    case 'F':
+      mapped = 'f';
+      label = "SCRUB+";
+      break;
     case ']':
       label = "NEXT";
       break;
@@ -207,6 +230,27 @@ inline bool resolveBleNavAlias(const std::string& labelSpec, char* keyOut,
   if (norm == "home") {
     *keyOut = 'h';
     *labelOut = "HOME";
+    return true;
+  }
+  if (norm == "recents" || norm == "appswitcher" || norm == "switcher") {
+    *keyOut = 'r';
+    *labelOut = "RECENTS";
+    return true;
+  }
+  if (norm == "stop") {
+    *keyOut = 'x';
+    *labelOut = "STOP";
+    return true;
+  }
+  if (norm == "scrub-" || norm == "rewind" || norm == "rew" || norm == "skipback") {
+    *keyOut = 'b';
+    *labelOut = "SCRUB-";
+    return true;
+  }
+  if (norm == "scrub+" || norm == "fastforward" || norm == "ffwd" || norm == "fwd" ||
+      norm == "skipfwd") {
+    *keyOut = 'f';
+    *labelOut = "SCRUB+";
     return true;
   }
   if (norm == "next" || norm == "nexttrack") {
@@ -456,9 +500,9 @@ inline void populateDevicesJson(JsonDocument& doc, const std::vector<Device>& de
         cmdObj["protocol"] = irProtocolName(cmd.protocol);
         cmdObj["has_signal"] = cmd.hasSignal();
       }
-      static constexpr char kExtraBleKeys[] = {']', '[', 's', '=', '-', 'm'};
-      static constexpr const char* kExtraBleLabels[] = {"NEXT", "PREV", "SEARCH",
-                                                        "VOL+", "VOL-", "MUTE"};
+      static constexpr char kExtraBleKeys[] = {']', '[', 's', '=', '-', 'm', 'r', 'x', 'b', 'f'};
+      static constexpr const char* kExtraBleLabels[] = {
+          "NEXT", "PREV", "SEARCH", "VOL+", "VOL-", "MUTE", "RECENTS", "STOP", "SCRUB-", "SCRUB+"};
       for (size_t i = 0; i < sizeof(kExtraBleKeys); ++i) {
         const char k = kExtraBleKeys[i];
         if (web_api_detail::findByKey(device.commands, k) == nullptr &&
@@ -709,4 +753,125 @@ class RemoteSendQueue {
   size_t head_ = 0;
   size_t tail_ = 0;
   size_t count_ = 0;
+};
+
+inline bool validateBleTypeText(const std::string& text, std::string* errorOut = nullptr) {
+  if (text.size() > MAX_BLE_TYPE_TEXT_LEN) {
+    web_api_detail::setError(errorOut, "Text exceeds 256 character limit");
+    return false;
+  }
+  for (char ch : text) {
+    const unsigned char uc = static_cast<unsigned char>(ch);
+    if (uc < 0x20 || uc > 0x7E) {
+      web_api_detail::setError(errorOut, "Text must be printable ASCII");
+      return false;
+    }
+  }
+  return true;
+}
+
+inline ApiSendResolveStatus resolveBleTypeApiRequest(bool bleEnabled, bool bleConnected,
+                                                     const std::string& text, bool clearBeforeType,
+                                                     bool submitAfterType,
+                                                     RemoteSendRequest* outRequest,
+                                                     std::string* errorOut = nullptr) {
+  if (text.empty() && !clearBeforeType && !submitAfterType) {
+    web_api_detail::setError(errorOut, "Provide 'text', 'clear', or 'submit'");
+    return ApiSendResolveStatus::BAD_REQUEST;
+  }
+  if (!validateBleTypeText(text, errorOut)) {
+    return ApiSendResolveStatus::BAD_REQUEST;
+  }
+  if (!bleEnabled) {
+    web_api_detail::setError(errorOut, "BLE radio is disabled");
+    return ApiSendResolveStatus::BLE_DISABLED;
+  }
+  if (!bleConnected) {
+    web_api_detail::setError(errorOut, "BLE not connected");
+    return ApiSendResolveStatus::BLE_DISCONNECTED;
+  }
+  if (outRequest != nullptr) {
+    *outRequest = RemoteSendRequest{};
+    outRequest->transport = ApiCommandTransport::BLE_TYPE_TEXT;
+    outRequest->label = "TYPE";
+    outRequest->text = text;
+    outRequest->clearBeforeType = clearBeforeType;
+    outRequest->submitAfterType = submitAfterType;
+  }
+  return ApiSendResolveStatus::OK;
+}
+
+enum class BleTextTickAction {
+  IDLE,
+  WAITING,
+  CLEAR_FIELD,
+  SEND_CHAR,
+  SUBMIT_ENTER,
+  COMPLETED,
+};
+
+class BleTextTyper {
+ public:
+  void start(const std::string& text, bool clearFirst, bool submitAfter, uint32_t nowMs) {
+    abort();
+    if (text.empty() && !clearFirst && !submitAfter) {
+      return;
+    }
+    text_ = text.size() > MAX_BLE_TYPE_TEXT_LEN ? text.substr(0, MAX_BLE_TYPE_TEXT_LEN) : text;
+    pendingClear_ = clearFirst;
+    pendingSubmit_ = submitAfter;
+    index_ = 0;
+    nextActionAtMs_ = nowMs;
+    active_ = true;
+  }
+
+  void abort() {
+    active_ = false;
+    pendingClear_ = false;
+    pendingSubmit_ = false;
+    text_.clear();
+    index_ = 0;
+    nextActionAtMs_ = 0;
+  }
+
+  bool isActive() const { return active_; }
+  size_t sentCount() const { return index_; }
+  size_t totalCount() const { return text_.size(); }
+
+  BleTextTickAction tick(uint32_t nowMs, char* charOut) {
+    if (!active_) {
+      return BleTextTickAction::IDLE;
+    }
+    if (static_cast<int32_t>(nowMs - nextActionAtMs_) < 0) {
+      return BleTextTickAction::WAITING;
+    }
+    if (pendingClear_) {
+      pendingClear_ = false;
+      nextActionAtMs_ = nowMs + BLE_TYPE_CLEAR_SETTLE_MS;
+      return BleTextTickAction::CLEAR_FIELD;
+    }
+    if (index_ < text_.size()) {
+      if (charOut != nullptr) {
+        *charOut = text_[index_];
+      }
+      ++index_;
+      nextActionAtMs_ = nowMs + BLE_TYPE_CHAR_INTERVAL_MS;
+      return BleTextTickAction::SEND_CHAR;
+    }
+    if (pendingSubmit_) {
+      pendingSubmit_ = false;
+      nextActionAtMs_ = nowMs + BLE_TYPE_CHAR_INTERVAL_MS;
+      return BleTextTickAction::SUBMIT_ENTER;
+    }
+    active_ = false;
+    return BleTextTickAction::COMPLETED;
+  }
+
+ private:
+  bool active_ = false;
+  bool pendingClear_ = false;
+  bool pendingSubmit_ = false;
+  std::string text_;
+  size_t index_ = 0;
+  uint32_t nextActionAtMs_ = 0;
 };

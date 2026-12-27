@@ -52,6 +52,15 @@
             { "device": "LG TV", "label": "INPUT", "delay_ms": 400 },
             { "device": "Apple TV", "key": "enter" }
           ]
+        },
+        {
+          "key": "2",
+          "label": "Sleep All",
+          "steps": [
+            { "device": "BLE Remote", "label": "HOME", "hold_ms": 1200, "delay_ms": 400 },
+            { "device": "BLE Remote", "label": "OK", "delay_ms": 400 },
+            { "device": "LG TV", "label": "POWER" }
+          ]
         }
       ]
     }

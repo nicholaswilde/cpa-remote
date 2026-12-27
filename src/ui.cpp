@@ -320,7 +320,7 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
     canvas.setFont(&fonts::Font0);
     canvas.setTextDatum(bottom_center);
     canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
-    canvas.drawString("Tab:Type [/]:Trk s:Srch =/-:Vol m:Mute", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+    canvas.drawString("Tab:Type r:Rec x:Stp [/]:Trk s:Srch", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
   } else {
     constexpr int16_t boxX = 8;
     constexpr int16_t boxY = 56;
@@ -335,8 +335,8 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
     canvas.drawString("QWERTY -> Apple TV", SCREEN_WIDTH / 2, boxY + 15);
 
     canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
-    canvas.drawString("Fn+;.,/ Arrows | Fn+Del Esc", SCREEN_WIDTH / 2, boxY + 31);
-    canvas.drawString("Opt+Del: Clear BLE Bonds", SCREEN_WIDTH / 2, boxY + 47);
+    canvas.drawString("Fn+;.,/ Arr | Fn+Del Esc", SCREEN_WIDTH / 2, boxY + 31);
+    canvas.drawString("Ctrl+Del Clr | Opt+Del Unpair", SCREEN_WIDTH / 2, boxY + 47);
 
     canvas.setTextDatum(bottom_center);
     canvas.setTextColor(Theme::SUBTEXT, Theme::BG);

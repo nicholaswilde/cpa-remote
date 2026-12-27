@@ -952,8 +952,79 @@ struct WifiManager::Impl {
       transportName = "ble";
     } else if (req.transport == ApiCommandTransport::MACRO) {
       transportName = "macro";
+    } else if (req.transport == ApiCommandTransport::BLE_TYPE_TEXT) {
+      transportName = "ble_type";
     }
     doc["transport"] = transportName;
+    sendJsonDoc(200, doc);
+  }
+
+  void handleApiType() {
+    touchActivity();
+    std::string text;
+    bool clearBeforeType = false;
+    bool submitAfterType = false;
+
+    const String rawBody = webServer->arg("plain");
+    if (rawBody.length() > 0) {
+      JsonDocument reqDoc;
+      const DeserializationError err = deserializeJson(reqDoc, rawBody);
+      if (err) {
+        sendJsonError(400, "Invalid JSON body");
+        return;
+      }
+      if (!reqDoc.is<JsonObject>()) {
+        sendJsonError(400, "JSON body must be an object");
+        return;
+      }
+      if (reqDoc["text"].is<const char*>()) {
+        text = reqDoc["text"].as<const char*>();
+      }
+      if (reqDoc["clear"].is<bool>()) {
+        clearBeforeType = reqDoc["clear"].as<bool>();
+      }
+      if (reqDoc["submit"].is<bool>()) {
+        submitAfterType = reqDoc["submit"].as<bool>();
+      }
+    } else {
+      if (webServer->hasArg("text")) {
+        text = webServer->arg("text").c_str();
+      }
+      if (webServer->hasArg("clear")) {
+        const String v = webServer->arg("clear");
+        clearBeforeType = (v == "1" || v.equalsIgnoreCase("true") || v.equalsIgnoreCase("on"));
+      }
+      if (webServer->hasArg("submit")) {
+        const String v = webServer->arg("submit");
+        submitAfterType = (v == "1" || v.equalsIgnoreCase("true") || v.equalsIgnoreCase("on"));
+      }
+    }
+
+    const bool bleEnabled = appHooks.isBleEnabled != nullptr ? appHooks.isBleEnabled() : false;
+    const bool bleConnected =
+        appHooks.isBleConnected != nullptr ? appHooks.isBleConnected() : false;
+
+    RemoteSendRequest req;
+    std::string errMsg;
+    const ApiSendResolveStatus status = resolveBleTypeApiRequest(
+        bleEnabled, bleConnected, text, clearBeforeType, submitAfterType, &req, &errMsg);
+    if (status != ApiSendResolveStatus::OK) {
+      sendJsonError(apiResolveHttpStatus(status), errMsg.c_str());
+      return;
+    }
+
+    if (!sendQueue.push(req)) {
+      sendJsonError(503, "Command queue is full");
+      return;
+    }
+
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["queued"] = true;
+    doc["transport"] = "ble_type";
+    doc["length"] = text.size();
+    doc["clear"] = clearBeforeType;
+    doc["submit"] = submitAfterType;
     sendJsonDoc(200, doc);
   }
 
@@ -1042,6 +1113,7 @@ struct WifiManager::Impl {
     webServer->on("/api/status", HTTP_GET, [this]() { handleApiStatus(); });
     webServer->on("/api/devices", HTTP_GET, [this]() { handleApiDevices(); });
     webServer->on("/api/send", HTTP_POST, [this]() { handleApiSend(); });
+    webServer->on("/api/type", HTTP_POST, [this]() { handleApiType(); });
     registerConfigRoutes();
 
     webServer->on("/reboot_ap", HTTP_GET, [this]() {

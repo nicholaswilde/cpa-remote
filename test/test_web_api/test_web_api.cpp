@@ -423,6 +423,137 @@ void test_wave4_ble_fallback_and_macros() {
   TEST_ASSERT_TRUE(sawPureBleVol);
 }
 
+void test_wave6_ble_shortcut_keys_and_aliases() {
+  const std::vector<Device> devices = buildTestDevices();
+  RemoteSendRequest req;
+  std::string err;
+
+  struct Case {
+    const char* key;
+    const char* label;
+    char expectedKey;
+    const char* expectedLabel;
+  };
+  const Case cases[] = {
+      {"r", "", 'r', "RECENTS"},     {"R", "", 'r', "RECENTS"},  {"x", "", 'x', "STOP"},
+      {"b", "", 'b', "SCRUB-"},      {"F", "", 'f', "SCRUB+"},   {"", "recents", 'r', "RECENTS"},
+      {"", "App Switcher", 'r', "RECENTS"}, {"", "stop", 'x', "STOP"},
+      {"", "rewind", 'b', "SCRUB-"}, {"", "ffwd", 'f', "SCRUB+"},
+  };
+  for (const auto& c : cases) {
+    TEST_ASSERT_EQUAL(
+        ApiSendResolveStatus::OK,
+        resolveRemoteApiCommand(devices, true, true, "BLE Remote", c.key, c.label, &req, &err));
+    TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+    TEST_ASSERT_EQUAL_CHAR(c.expectedKey, req.key);
+    TEST_ASSERT_EQUAL_STRING(c.expectedLabel, req.label.c_str());
+  }
+
+  JsonDocument doc;
+  populateDevicesJson(doc, devices, ConfigSource::BUILTIN, true, true);
+  bool sawRecents = false;
+  bool sawStop = false;
+  bool sawScrubBack = false;
+  bool sawScrubFwd = false;
+  for (JsonObject dev : doc["devices"].as<JsonArray>()) {
+    if (std::string(dev["name"].as<const char*>()) != "BLE Remote") {
+      continue;
+    }
+    for (JsonObject cmd : dev["commands"].as<JsonArray>()) {
+      const std::string label = cmd["label"].as<const char*>();
+      sawRecents = sawRecents || label == "RECENTS";
+      sawStop = sawStop || label == "STOP";
+      sawScrubBack = sawScrubBack || label == "SCRUB-";
+      sawScrubFwd = sawScrubFwd || label == "SCRUB+";
+    }
+  }
+  TEST_ASSERT_TRUE(sawRecents);
+  TEST_ASSERT_TRUE(sawStop);
+  TEST_ASSERT_TRUE(sawScrubBack);
+  TEST_ASSERT_TRUE(sawScrubFwd);
+}
+
+void test_wave6_ble_type_validation_and_resolve() {
+  std::string err;
+  TEST_ASSERT_TRUE(validateBleTypeText(""));
+  TEST_ASSERT_TRUE(validateBleTypeText("Hello, World! ~ user@example.com"));
+  TEST_ASSERT_TRUE(validateBleTypeText(std::string(MAX_BLE_TYPE_TEXT_LEN, 'a')));
+  TEST_ASSERT_FALSE(validateBleTypeText(std::string(MAX_BLE_TYPE_TEXT_LEN + 1, 'a'), &err));
+  TEST_ASSERT_EQUAL_STRING("Text exceeds 256 character limit", err.c_str());
+  TEST_ASSERT_FALSE(validateBleTypeText("line\nbreak", &err));
+  TEST_ASSERT_EQUAL_STRING("Text must be printable ASCII", err.c_str());
+  TEST_ASSERT_FALSE(validateBleTypeText("caf\xC3\xA9", &err));
+
+  RemoteSendRequest req;
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::BAD_REQUEST,
+                    resolveBleTypeApiRequest(true, true, "", false, false, &req, &err));
+  TEST_ASSERT_EQUAL(400, apiResolveHttpStatus(ApiSendResolveStatus::BAD_REQUEST));
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::BAD_REQUEST,
+                    resolveBleTypeApiRequest(true, true, "tab\there", false, false, &req, &err));
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::BLE_DISABLED,
+                    resolveBleTypeApiRequest(false, false, "hi", false, false, &req, &err));
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::BLE_DISCONNECTED,
+                    resolveBleTypeApiRequest(true, false, "hi", false, false, &req, &err));
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::OK,
+                    resolveBleTypeApiRequest(true, true, "", true, false, &req, &err));
+  TEST_ASSERT_TRUE(req.clearBeforeType);
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::OK,
+                    resolveBleTypeApiRequest(true, true, "", false, true, &req, &err));
+  TEST_ASSERT_TRUE(req.submitAfterType);
+
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::OK,
+                    resolveBleTypeApiRequest(true, true, "Severance", true, true, &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_TYPE_TEXT, req.transport);
+  TEST_ASSERT_EQUAL_STRING("TYPE", req.label.c_str());
+  TEST_ASSERT_EQUAL_STRING("Severance", req.text.c_str());
+  TEST_ASSERT_TRUE(req.clearBeforeType);
+  TEST_ASSERT_TRUE(req.submitAfterType);
+
+  // Queue carries text payload intact
+  RemoteSendQueue queue;
+  TEST_ASSERT_TRUE(queue.push(req));
+  RemoteSendRequest popped;
+  TEST_ASSERT_TRUE(queue.pop(&popped));
+  TEST_ASSERT_EQUAL_STRING("Severance", popped.text.c_str());
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_TYPE_TEXT, popped.transport);
+}
+
+void test_wave6_ble_text_typer_state_machine() {
+  BleTextTyper typer;
+  char ch = 0;
+  TEST_ASSERT_EQUAL(BleTextTickAction::IDLE, typer.tick(0, &ch));
+  typer.start("", false, false, 0);
+  TEST_ASSERT_FALSE(typer.isActive());
+
+  const uint32_t t0 = 0xFFFFFFF0U;  // exercise u32 wraparound
+  typer.start("ab", true, true, t0);
+  TEST_ASSERT_TRUE(typer.isActive());
+  TEST_ASSERT_EQUAL_UINT(2, typer.totalCount());
+  TEST_ASSERT_EQUAL(BleTextTickAction::CLEAR_FIELD, typer.tick(t0, &ch));
+  TEST_ASSERT_EQUAL(BleTextTickAction::WAITING,
+                    typer.tick(t0 + BLE_TYPE_CLEAR_SETTLE_MS - 1, &ch));
+  uint32_t t = t0 + BLE_TYPE_CLEAR_SETTLE_MS;
+  TEST_ASSERT_EQUAL(BleTextTickAction::SEND_CHAR, typer.tick(t, &ch));
+  TEST_ASSERT_EQUAL_CHAR('a', ch);
+  TEST_ASSERT_EQUAL(BleTextTickAction::WAITING, typer.tick(t + BLE_TYPE_CHAR_INTERVAL_MS - 1, &ch));
+  t += BLE_TYPE_CHAR_INTERVAL_MS;
+  TEST_ASSERT_EQUAL(BleTextTickAction::SEND_CHAR, typer.tick(t, &ch));
+  TEST_ASSERT_EQUAL_CHAR('b', ch);
+  TEST_ASSERT_EQUAL_UINT(2, typer.sentCount());
+  t += BLE_TYPE_CHAR_INTERVAL_MS;
+  TEST_ASSERT_EQUAL(BleTextTickAction::SUBMIT_ENTER, typer.tick(t, &ch));
+  t += BLE_TYPE_CHAR_INTERVAL_MS;
+  TEST_ASSERT_EQUAL(BleTextTickAction::COMPLETED, typer.tick(t, &ch));
+  TEST_ASSERT_FALSE(typer.isActive());
+
+  typer.start(std::string(MAX_BLE_TYPE_TEXT_LEN + 50, 'z'), false, false, 0);
+  TEST_ASSERT_EQUAL_UINT(MAX_BLE_TYPE_TEXT_LEN, typer.totalCount());
+  TEST_ASSERT_EQUAL(BleTextTickAction::SEND_CHAR, typer.tick(0, &ch));
+  typer.abort();
+  TEST_ASSERT_FALSE(typer.isActive());
+  TEST_ASSERT_EQUAL(BleTextTickAction::IDLE, typer.tick(1000, &ch));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -437,5 +568,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_resolve_remote_api_command_ble_and_hybrid);
   RUN_TEST(test_remote_send_queue_fifo_and_bounds);
   RUN_TEST(test_wave4_ble_fallback_and_macros);
+  RUN_TEST(test_wave6_ble_shortcut_keys_and_aliases);
+  RUN_TEST(test_wave6_ble_type_validation_and_resolve);
+  RUN_TEST(test_wave6_ble_text_typer_state_machine);
   return UNITY_END();
 }

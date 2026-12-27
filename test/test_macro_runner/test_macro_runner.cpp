@@ -101,6 +101,81 @@ void test_macro_runner_empty_and_cap() {
   TEST_ASSERT_EQUAL_UINT(MAX_MACRO_STEPS, total);
 }
 
+void test_wave6_macro_hold_and_text() {
+  MacroRunner runner;
+  MacroStep hold;
+  hold.device = "BLE Remote";
+  hold.label = "HOME";
+  hold.holdMs = 1200;
+  hold.delayMs = 400;
+
+  MacroStep typed;
+  typed.text = "abc";
+  typed.holdMs = 900;  // ignored for text steps
+
+  MacroStep last;
+  last.device = "LG TV";
+  last.label = "POWER";
+
+  MacroStep out;
+  size_t num = 0;
+  size_t total = 0;
+  runner.start("Sleep", "Activities", {hold, typed, last}, 0);
+
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_START, runner.tick(0, &out, &num, &total));
+  TEST_ASSERT_EQUAL_STRING("HOME", out.label.c_str());
+  TEST_ASSERT_EQUAL_UINT(1, num);
+  TEST_ASSERT_TRUE(runner.isHolding());
+  TEST_ASSERT_EQUAL(MacroTickResult::WAITING, runner.tick(1199, &out, &num, &total));
+
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_RELEASE, runner.tick(1200, &out, &num, &total));
+  TEST_ASSERT_EQUAL_STRING("HOME", out.label.c_str());
+  TEST_ASSERT_EQUAL_UINT(1, num);
+  TEST_ASSERT_FALSE(runner.isHolding());
+
+  // Post-hold delay_ms applies before next step
+  TEST_ASSERT_EQUAL(MacroTickResult::WAITING, runner.tick(1599, &out, &num, &total));
+  TEST_ASSERT_EQUAL(MacroTickResult::RUN_STEP, runner.tick(1600, &out, &num, &total));
+  TEST_ASSERT_TRUE(out.hasTextAction());
+  TEST_ASSERT_EQUAL_STRING("abc", out.text.c_str());
+  TEST_ASSERT_FALSE(runner.isHolding());
+
+  // Text typing finished later: caller reschedules from completion time
+  runner.delayNextStepFrom(5000, 0);
+  TEST_ASSERT_EQUAL(MacroTickResult::WAITING,
+                    runner.tick(5000 + MACRO_DEFAULT_STEP_GAP_MS - 1, &out, &num, &total));
+  TEST_ASSERT_EQUAL(MacroTickResult::RUN_STEP,
+                    runner.tick(5000 + MACRO_DEFAULT_STEP_GAP_MS, &out, &num, &total));
+  TEST_ASSERT_EQUAL_STRING("POWER", out.label.c_str());
+  TEST_ASSERT_EQUAL(MacroTickResult::COMPLETED, runner.tick(10000, &out, &num, &total));
+}
+
+void test_wave6_macro_hold_cap_and_abort() {
+  MacroRunner runner;
+  MacroStep hold;
+  hold.key = 'h';
+  hold.holdMs = MAX_MACRO_HOLD_MS + 5000;
+  MacroStep out;
+  size_t num = 0;
+  size_t total = 0;
+  runner.start("Cap", "Act", {hold}, 0);
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_START, runner.tick(0, &out, &num, &total));
+  TEST_ASSERT_EQUAL(MacroTickResult::WAITING,
+                    runner.tick(MAX_MACRO_HOLD_MS - 1, &out, &num, &total));
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_RELEASE,
+                    runner.tick(MAX_MACRO_HOLD_MS, &out, &num, &total));
+
+  runner.start("Abort", "Act", {hold}, 0);
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_START, runner.tick(0, &out, &num, &total));
+  TEST_ASSERT_TRUE(runner.isHolding());
+  runner.abort();
+  TEST_ASSERT_FALSE(runner.isHolding());
+  TEST_ASSERT_FALSE(runner.isActive());
+  // delayNextStepFrom is a no-op when idle
+  runner.delayNextStepFrom(100, 100);
+  TEST_ASSERT_EQUAL(MacroTickResult::IDLE, runner.tick(500, &out, &num, &total));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -110,5 +185,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_macro_runner_sequence_and_delays);
   RUN_TEST(test_macro_runner_wraparound_and_abort);
   RUN_TEST(test_macro_runner_empty_and_cap);
+  RUN_TEST(test_wave6_macro_hold_and_text);
+  RUN_TEST(test_wave6_macro_hold_cap_and_abort);
   return UNITY_END();
 }

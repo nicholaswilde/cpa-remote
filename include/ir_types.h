@@ -24,8 +24,13 @@ struct MacroStep {
   char key = 0;
   std::string label;
   uint32_t delayMs = 0;
+  uint32_t holdMs = 0;
+  std::string text;
+  bool clearBeforeType = false;
+  bool submitAfterType = false;
 
-  bool hasAction() const { return key != 0 || !label.empty(); }
+  bool hasTextAction() const { return !text.empty() || clearBeforeType || submitAfterType; }
+  bool hasAction() const { return key != 0 || !label.empty() || hasTextAction(); }
 };
 
 struct IrCommand {
