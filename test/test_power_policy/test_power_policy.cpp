@@ -125,6 +125,41 @@ void test_cycle_unknown_preset_and_null_format_buffers() {
   formatBrightnessLabel(128, buf, 0);
   formatTimeoutLabel(30, nullptr, 0);
   formatTimeoutLabel(30, buf, 0);
+  formatWifiTimeoutLabel(0, nullptr, 0);
+  formatWifiTimeoutLabel(0, buf, 0);
+}
+
+void test_wifi_always_on_helpers_and_labels() {
+  TEST_ASSERT_TRUE(isWifiAlwaysOn(0));
+  TEST_ASSERT_FALSE(isWifiAlwaysOn(180));
+  TEST_ASSERT_FALSE(isWifiAlwaysOn(300));
+  TEST_ASSERT_FALSE(isWifiAlwaysOn(42));
+
+  TEST_ASSERT_EQUAL_UINT16(0, toggleWifiAlwaysOn(300));
+  TEST_ASSERT_EQUAL_UINT16(0, toggleWifiAlwaysOn(180));
+  TEST_ASSERT_EQUAL_UINT16(WIFI_TIMEOUT_DEFAULT_SEC, toggleWifiAlwaysOn(0));
+
+  char buf[16];
+  formatWifiTimeoutLabel(0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("Always On", buf);
+  formatWifiTimeoutLabel(300, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("5m", buf);
+  formatWifiTimeoutLabel(180, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("3m", buf);
+}
+
+void test_format_wifi_disconnect_reason() {
+  TEST_ASSERT_EQUAL_STRING("", formatWifiDisconnectReason(0));
+  TEST_ASSERT_EQUAL_STRING("", formatWifiDisconnectReason(8));
+  TEST_ASSERT_EQUAL_STRING("SSID not found", formatWifiDisconnectReason(201));
+  TEST_ASSERT_EQUAL_STRING("Auth / wrong pass", formatWifiDisconnectReason(2));
+  TEST_ASSERT_EQUAL_STRING("Auth / wrong pass", formatWifiDisconnectReason(15));
+  TEST_ASSERT_EQUAL_STRING("Auth / wrong pass", formatWifiDisconnectReason(202));
+  TEST_ASSERT_EQUAL_STRING("Auth / wrong pass", formatWifiDisconnectReason(204));
+  TEST_ASSERT_EQUAL_STRING("Weak signal / lost", formatWifiDisconnectReason(200));
+  TEST_ASSERT_EQUAL_STRING("Assoc / conn failed", formatWifiDisconnectReason(203));
+  TEST_ASSERT_EQUAL_STRING("Assoc / conn failed", formatWifiDisconnectReason(205));
+  TEST_ASSERT_EQUAL_STRING("Conn failed", formatWifiDisconnectReason(99));
 }
 
 }  // namespace
@@ -140,5 +175,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_evaluate_display_power_transitions_and_precedence);
   RUN_TEST(test_format_brightness_and_timeout_labels);
   RUN_TEST(test_cycle_unknown_preset_and_null_format_buffers);
+  RUN_TEST(test_wifi_always_on_helpers_and_labels);
+  RUN_TEST(test_format_wifi_disconnect_reason);
   return UNITY_END();
 }

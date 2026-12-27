@@ -13,6 +13,9 @@
 
 enum class SettingsItem : size_t {
   WIFI = 0,
+  WIFI_ALWAYS_ON,
+  HOME_ASSISTANT,
+  HA_STATE_POLL,
   WIFI_TIMEOUT,
   MANUAL_WIFI,
   START_AP,
@@ -28,9 +31,8 @@ enum class SettingsItem : size_t {
   IR_LEARN,
   IR_RX_PIN,
   VOICE_STT,
-  HOME_ASSISTANT,
-  HA_STATE_POLL,
   RELOAD_CONFIG,
+  ABOUT,
   COUNT,
 };
 
@@ -117,4 +119,6 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const char* haSourceLabel = "None", bool haTokenSet = false);
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);
 void uiDrawHaSetup(const HaSetupView& view, WifiState wifiState, int batteryPct);
+void uiDrawAbout(WifiState wifiState, int batteryPct, const char* configSourceName,
+                 size_t deviceCount);
 void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct);

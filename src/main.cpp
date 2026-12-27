@@ -36,6 +36,7 @@ enum class ScreenState {
   WIFI_MANUAL,
   IR_LEARN,
   HA_SETUP,
+  ABOUT,
 };
 
 constexpr size_t COMMANDS_PER_PAGE = 8;
@@ -363,6 +364,20 @@ void renderCurrentScreen() {
     uiDrawWifiManual(wifiManual, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::HA_SETUP) {
     uiDrawHaSetup(haSetup, wifiState, batteryPct);
+  } else if (currentScreen == ScreenState::ABOUT) {
+    const char* srcName = "Built-in";
+    if (appConfig.source == ConfigSource::SD_CARD) {
+      srcName = "SD Card";
+    } else if (appConfig.source == ConfigSource::LITTLEFS) {
+      srcName = "LittleFS";
+    }
+    size_t devCount = 0;
+    for (const auto& dev : appConfig.devices) {
+      if (dev.mode != DeviceMode::SETTINGS) {
+        ++devCount;
+      }
+    }
+    uiDrawAbout(wifiState, batteryPct, srcName, devCount);
   } else if (currentScreen == ScreenState::IR_LEARN) {
     uiDrawIrLearn(irLearnView, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::WIFI) {
@@ -775,7 +790,8 @@ bool reloadAppConfig() {
 
   const size_t settingsIdx = appConfig.devices.size() - 1;
   if (currentScreen == ScreenState::SETTINGS || currentScreen == ScreenState::WIFI_MANUAL ||
-      currentScreen == ScreenState::HA_SETUP || currentScreen == ScreenState::IR_LEARN ||
+      currentScreen == ScreenState::HA_SETUP || currentScreen == ScreenState::ABOUT ||
+      currentScreen == ScreenState::IR_LEARN ||
       (currentScreen == ScreenState::WIFI && wifiReturnScreen == ScreenState::SETTINGS) ||
       prevWasSettings) {
     selectedDevice = settingsIdx;
@@ -1251,6 +1267,14 @@ void handleKey(char key, bool fnHeld) {
     return;
   }
 
+  if (currentScreen == ScreenState::ABOUT) {
+    if (key == '`' || key == 0x1B || key == '\n' || key == '\b') {
+      currentScreen = ScreenState::SETTINGS;
+      renderCurrentScreen();
+    }
+    return;
+  }
+
   if (currentScreen == ScreenState::SETTINGS) {
     if (key == '`' || key == 0x1B) {
       currentScreen = ScreenState::LAUNCHER;
@@ -1286,10 +1310,28 @@ void handleKey(char key, bool fnHeld) {
             handled = true;
           }
           break;
+        case SettingsItem::WIFI_ALWAYS_ON:
+          appPrefs.wifiTimeoutSec = toggleWifiAlwaysOn(appPrefs.wifiTimeoutSec);
+          saveWifiTimeoutSec(appPrefs.wifiTimeoutSec);
+          wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
+          if (isWifiAlwaysOn(appPrefs.wifiTimeoutSec) &&
+              wifiManager.getState() == WifiState::IDLE &&
+              wifiManager.getSnapshot().hasCredentials) {
+            wifiManager.reconnect();
+            lastWifiState = wifiManager.getState();
+          }
+          handled = true;
+          break;
         case SettingsItem::WIFI_TIMEOUT:
           appPrefs.wifiTimeoutSec = cycleWifiTimeout(appPrefs.wifiTimeoutSec, delta);
           saveWifiTimeoutSec(appPrefs.wifiTimeoutSec);
           wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
+          if (isWifiAlwaysOn(appPrefs.wifiTimeoutSec) &&
+              wifiManager.getState() == WifiState::IDLE &&
+              wifiManager.getSnapshot().hasCredentials) {
+            wifiManager.reconnect();
+            lastWifiState = wifiManager.getState();
+          }
           handled = true;
           break;
         case SettingsItem::MANUAL_WIFI:
@@ -1421,6 +1463,12 @@ void handleKey(char key, bool fnHeld) {
           if (isConfirm) {
             reloadAppConfig();
             playClickTone();
+            handled = true;
+          }
+          break;
+        case SettingsItem::ABOUT:
+          if (isConfirm) {
+            currentScreen = ScreenState::ABOUT;
             handled = true;
           }
           break;
@@ -1784,6 +1832,13 @@ void setup() {
     reloadAppConfig();
     pendingUiRefresh = true;
     return true;
+  };
+  wifiHooks.setWifiTimeoutSec = [](uint16_t seconds) {
+    const uint16_t sanitized = sanitizeWifiTimeout(seconds);
+    appPrefs.wifiTimeoutSec = sanitized;
+    saveWifiTimeoutSec(sanitized);
+    wifiManager.setIdleTimeoutSec(sanitized);
+    pendingUiRefresh = true;
   };
   wifiManager.setAppHooks(wifiHooks);
   wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);

@@ -37,6 +37,8 @@ button:hover { background: #f5c2e7; }
 .password-wrapper input[type='password'], .password-wrapper input[type='text'] { padding-right: 42px; margin-bottom: 0; }
 .toggle-password { position: absolute; right: 12px; top: 12px; cursor: pointer; color: #a6adc8; user-select: none; display: flex; align-items: center; justify-content: center; height: 20px; width: 20px; transition: color 0.2s; }
 .toggle-password:hover { color: #cdd6f4; }
+.checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; color: #a6adc8; font-size: 14px; cursor: pointer; }
+.checkbox-row input { width: 16px; height: 16px; accent-color: #cba6f7; }
 .secondary-link { display: block; margin-top: 15px; text-align: center; color: #89b4fa; text-decoration: none; font-size: 14px; }
 .secondary-link:hover { color: #b4befe; }
 .footer { margin-top: 22px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
@@ -58,13 +60,56 @@ function togglePwd(id, el) {
     el.innerHTML = eye;
   }
 }
+function escHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function submitWifiForm(e, form) {
+  if (!window.fetch || !window.FormData || !window.URLSearchParams) return true;
+  if (e) e.preventDefault();
+  var btn = form.querySelector('button[type="submit"]');
+  var origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  var ssidEl = form.querySelector('[name="ssid"]');
+  var hostEl = form.querySelector('[name="hostname"]');
+  var ssidVal = ssidEl ? ssidEl.value.trim() : '';
+  var hostVal = (hostEl && hostEl.value.trim()) ? hostEl.value.trim() : 'cpa-remote';
+  var body = new URLSearchParams(new FormData(form));
+  fetch(form.getAttribute('action') || '/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  })
+    .then(function(r) {
+      return r.text().then(function(t) { return { ok: r.ok, text: t }; });
+    })
+    .then(function(res) {
+      if (!res.ok) {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+        alert(res.text || 'Failed to save Wi-Fi settings');
+        return;
+      }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', '/');
+      }
+      document.open();
+      document.write(res.text);
+      document.close();
+    })
+    .catch(function() {
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+      alert('Could not reach device. Verify you are still connected to the setup Wi-Fi network and try again.');
+    });
+  return false;
+}
 </script>
 </head>
 <body>
 <div class="card">
   <h2>Cardputer Adv Remote Setup</h2>
   <p class="subtitle">Version %FW_VERSION%</p>
-  <form method="POST" action="/save">
+  <form method="POST" action="/save" onsubmit="return submitWifiForm(event, this);">
     <div class="section-title">Wi-Fi Connection</div>
     <div class="net-header">
       <label>Select Network</label>
@@ -83,6 +128,11 @@ function togglePwd(id, el) {
 
     <label for="hostname">Hostname (mDNS)</label>
     <input type="text" id="hostname" name="hostname" placeholder="cpa-remote" value="%HOSTNAME%" maxlength="32" autocomplete="off" spellcheck="false" autocapitalize="off">
+
+    <label class="checkbox-row">
+      <input type="checkbox" id="always_on" name="always_on" value="1" %ALWAYS_ON_CHECKED%>
+      <span>Keep Wi-Fi always on (disable idle timeout)</span>
+    </label>
 
     <button type="submit">Save &amp; Connect</button>
   </form>
@@ -127,15 +177,50 @@ const char WIFI_SAVED_HTML[] PROGMEM = R"rawhtml(
 <style>
 body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
 .card { background: #181825; border-radius: 12px; padding: 30px; width: 100%; max-width: 400px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; text-align: center; }
-h2 { color: #a6e3a1; margin-top: 0; margin-bottom: 18px; }
-p { color: #cdd6f4; margin-bottom: 16px; line-height: 1.5; }
+.check-icon { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 50%; background: rgba(166,227,161,0.12); border: 1px solid #a6e3a1; display: flex; align-items: center; justify-content: center; }
+h2 { color: #a6e3a1; margin-top: 0; margin-bottom: 14px; font-weight: 600; }
+p { color: #cdd6f4; margin: 0 0 16px; line-height: 1.5; font-size: 14px; }
+.hint { color: #a6adc8; font-size: 13px; margin-bottom: 0; }
+.info-box { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 12px 14px; margin-bottom: 18px; text-align: left; }
+.info-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #1e1e2e; font-size: 13px; }
+.info-row:last-child { border-bottom: none; }
+.info-key { color: #a6adc8; }
+.info-val { color: #cdd6f4; font-weight: 600; text-align: right; word-break: break-all; }
+.info-val a { color: #89b4fa; text-decoration: none; }
+.info-val a:hover { color: #b4befe; }
+.footer { margin-top: 22px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
+.footer a { color: #89b4fa; text-decoration: none; }
 </style>
+<script>
+if (window.history && window.history.replaceState) { window.history.replaceState(null, '', '/'); }
+setTimeout(function() {
+  var targetUrl = 'http://%HOSTNAME%.local/';
+  var isApHost = (window.location.hostname === '192.168.4.1');
+  var timer = setInterval(function() {
+    if (isApHost) {
+      fetch(targetUrl, { mode: 'no-cors' })
+        .then(function() { clearInterval(timer); window.location.href = targetUrl; })
+        .catch(function() {});
+    } else {
+      fetch('/')
+        .then(function(r) { if (r.ok) { clearInterval(timer); window.location.href = '/'; } })
+        .catch(function() {});
+    }
+  }, 2000);
+}, 5000);
+</script>
 </head>
 <body>
 <div class="card">
+  <div class="check-icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#a6e3a1" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
   <h2>Configuration Saved</h2>
   <p>Connecting to <strong>%SSID%</strong>...</p>
-  <p>The device will now reboot to apply the new settings. You can close this page.</p>
+  <div class="info-box">
+    <div class="info-row"><span class="info-key">Network</span><span class="info-val">%SSID%</span></div>
+    <div class="info-row"><span class="info-key">Dashboard</span><span class="info-val"><a href="http://%HOSTNAME%.local">http://%HOSTNAME%.local</a></span></div>
+  </div>
+  <p class="hint">The device is switching to your Wi-Fi network to apply your new settings. Once back on <strong>%SSID%</strong>, you will be redirected automatically to <strong>http://%HOSTNAME%.local</strong>, or you can close this page.</p>
+  <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
 </div>
 </body>
 </html>
@@ -192,6 +277,7 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
     <div class="info-row"><span class="info-key">IP Address</span><span class="info-val">%IP%</span></div>
     <div class="info-row"><span class="info-key">Signal</span><span class="info-val">%RSSI% dBm</span></div>
     <div class="info-row"><span class="info-key">Hostname</span><span class="info-val">http://%HOSTNAME%.local</span></div>
+    <div class="info-row"><span class="info-key">Wi-Fi Power</span><span class="info-val">%WIFI_POWER%</span></div>
     <div class="info-row"><span class="info-key">Config Source</span><span class="info-val">%CONFIG_SOURCE%</span></div>
   </div>
   <div class="type-box">
@@ -423,12 +509,55 @@ function togglePwd(id, el) {
     el.innerHTML = eye;
   }
 }
+function escHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function submitWifiForm(e, form) {
+  if (!window.fetch || !window.FormData || !window.URLSearchParams) return true;
+  if (e) e.preventDefault();
+  var btn = form.querySelector('button[type="submit"]');
+  var origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  var ssidEl = form.querySelector('[name="ssid"]');
+  var hostEl = form.querySelector('[name="hostname"]');
+  var ssidVal = ssidEl ? ssidEl.value.trim() : '';
+  var hostVal = (hostEl && hostEl.value.trim()) ? hostEl.value.trim() : 'cpa-remote';
+  var body = new URLSearchParams(new FormData(form));
+  fetch(form.getAttribute('action') || '/wifi/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  })
+    .then(function(r) {
+      return r.text().then(function(t) { return { ok: r.ok, text: t }; });
+    })
+    .then(function(res) {
+      if (!res.ok) {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+        alert(res.text || 'Failed to save Wi-Fi settings');
+        return;
+      }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', '/');
+      }
+      document.open();
+      document.write(res.text);
+      document.close();
+    })
+    .catch(function() {
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+      alert('Could not reach device. Verify you are still connected to the setup Wi-Fi network and try again.');
+    });
+  return false;
+}
 </script>
 </head>
 <body>
 <div class="card">
   <h2>Wi-Fi Settings</h2>
-  <form method="POST" action="/wifi/save">
+  <form method="POST" action="/wifi/save" onsubmit="return submitWifiForm(event, this);">
     <label for="ssid">SSID</label>
     <input type="text" id="ssid" name="ssid" placeholder="Network name" value="%SSID%" maxlength="32" required>
 
@@ -445,6 +574,11 @@ function togglePwd(id, el) {
 
     <label for="hostname">Hostname (mDNS)</label>
     <input type="text" id="hostname" name="hostname" placeholder="cpa-remote" value="%HOSTNAME%" maxlength="32" autocomplete="off" spellcheck="false" autocapitalize="off">
+
+    <label class="checkbox-row">
+      <input type="checkbox" id="always_on" name="always_on" value="1" %ALWAYS_ON_CHECKED%>
+      <span>Keep Wi-Fi always on (disable idle timeout)</span>
+    </label>
 
     <button type="submit">Save &amp; Reconnect</button>
   </form>

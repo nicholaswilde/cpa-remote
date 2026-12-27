@@ -16,7 +16,7 @@ AppPrefs loadAppPrefs() {
     out.bleEnabled = prefs.getBool("ble_en", BLE_DEFAULT_ENABLED);
     out.wifiTimeoutSec = sanitizeWifiTimeout(prefs.getUShort("wifi_to", WIFI_TIMEOUT_DEFAULT_SEC));
     out.irRxPin = sanitizeIrRxPin(prefs.getUChar("ir_rx", IR_RX_DEFAULT_PIN));
-    out.imuWakeEnabled = prefs.getBool("imu_wk", false);
+    out.imuWakeEnabled = prefs.getBool("imu_wk", true);
     out.flipMuteEnabled = prefs.getBool("imu_fm", false);
     out.voiceSttEnabled = prefs.getBool("stt_en", false);
     out.sttUrl = prefs.getString("stt_url", "").c_str();

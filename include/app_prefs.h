@@ -16,7 +16,7 @@ struct AppPrefs {
   bool bleEnabled = BLE_DEFAULT_ENABLED;
   uint16_t wifiTimeoutSec = WIFI_TIMEOUT_DEFAULT_SEC;
   uint8_t irRxPin = IR_RX_DEFAULT_PIN;
-  bool imuWakeEnabled = false;
+  bool imuWakeEnabled = true;
   bool flipMuteEnabled = false;
   bool voiceSttEnabled = false;
   std::string sttUrl;

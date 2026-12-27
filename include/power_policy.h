@@ -162,3 +162,44 @@ inline void formatTimeoutLabel(uint16_t seconds, char* buf, size_t bufLen) {
     snprintf(buf, bufLen, "%us", static_cast<unsigned>(seconds));
   }
 }
+
+inline bool isWifiAlwaysOn(uint16_t wifiTimeoutSec) {
+  return sanitizeWifiTimeout(wifiTimeoutSec) == 0;
+}
+
+inline uint16_t toggleWifiAlwaysOn(uint16_t currentTimeoutSec) {
+  return isWifiAlwaysOn(currentTimeoutSec) ? WIFI_TIMEOUT_DEFAULT_SEC : 0;
+}
+
+inline void formatWifiTimeoutLabel(uint16_t seconds, char* buf, size_t bufLen) {
+  if (buf == nullptr || bufLen == 0) {
+    return;
+  }
+  if (seconds == 0) {
+    snprintf(buf, bufLen, "Always On");
+    return;
+  }
+  formatTimeoutLabel(seconds, buf, bufLen);
+}
+
+inline const char* formatWifiDisconnectReason(uint8_t reason) {
+  switch (reason) {
+    case 0:
+    case 8:  // WIFI_REASON_ASSOC_LEAVE
+      return "";
+    case 201:  // WIFI_REASON_NO_AP_FOUND
+      return "SSID not found";
+    case 2:    // WIFI_REASON_AUTH_EXPIRE
+    case 15:   // WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
+    case 202:  // WIFI_REASON_AUTH_FAIL
+    case 204:  // WIFI_REASON_HANDSHAKE_TIMEOUT
+      return "Auth / wrong pass";
+    case 200:  // WIFI_REASON_BEACON_TIMEOUT
+      return "Weak signal / lost";
+    case 203:  // WIFI_REASON_ASSOC_FAIL
+    case 205:  // WIFI_REASON_CONNECTION_FAIL
+      return "Assoc / conn failed";
+    default:
+      return "Conn failed";
+  }
+}

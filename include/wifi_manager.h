@@ -27,6 +27,7 @@ struct WifiSnapshot {
   std::string hostname;
   int8_t rssi = -100;
   bool hasCredentials = false;
+  std::string lastError;
 };
 
 enum class ApiCommandTransport {
@@ -61,6 +62,7 @@ struct WifiAppHooks {
   bool (*hasHaToken)() = nullptr;
   bool (*setHaConfig)(const std::string& url, bool updateToken, const std::string& token,
                       std::string* errorOut) = nullptr;
+  void (*setWifiTimeoutSec)(uint16_t seconds) = nullptr;
 };
 
 class WifiManager {

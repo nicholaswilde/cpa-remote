@@ -170,6 +170,7 @@ struct WifiManager::Impl {
 
   bool hasConnectedOnce = false;
   bool manualApMode = false;
+  bool hasScanResults = false;
   bool improvJustConnected = false;
   bool pendingManualConnect = false;
   String pendingSsid;
@@ -181,6 +182,11 @@ struct WifiManager::Impl {
   bool otaInProgress = false;
   bool configUploadInProgress = false;
   bool configUploadTooLarge = false;
+  bool pendingStaConnect = false;
+  uint32_t staConnectAtMs = 0;
+  volatile uint8_t lastDisconnectReason = 0;
+  wifi_event_id_t discEventId = 0;
+  wifi_event_id_t gotIpEventId = 0;
   std::string configUploadPath;
   std::string configUploadError;
   std::string configUploadBuf;
@@ -297,19 +303,48 @@ struct WifiManager::Impl {
     pendingPassword = "";
   }
 
+  void prepareStaRadio(bool autoReconnect) {
+    WiFi.scanDelete();
+    WiFi.persistent(false);
+    WiFi.softAPdisconnect(true);
+    WiFi.disconnect(false, false);
+    delay(100);
+    WiFi.setHostname(hostname.c_str());
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(autoReconnect);
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK);
+  }
+
+  void beginStaWith(const String& targetSsid, const String& targetPass) {
+    if (targetPass.length() > 0) {
+      WiFi.begin(targetSsid.c_str(), targetPass.c_str());
+    } else {
+      WiFi.begin(targetSsid.c_str());
+    }
+  }
+
+  void applyAlwaysOnPref(bool alwaysOn) {
+    const uint16_t nextTimeout =
+        alwaysOn ? 0 : (idleTimeoutSec == 0 ? WIFI_TIMEOUT_DEFAULT_SEC : idleTimeoutSec);
+    idleTimeoutSec = nextTimeout;
+    if (appHooks.setWifiTimeoutSec != nullptr) {
+      appHooks.setWifiTimeoutSec(nextTimeout);
+    }
+  }
+
   void connectSTA() {
     if (ssid.length() == 0) {
       state = WifiState::IDLE;
       return;
     }
     clearPendingManual();
+    pendingStaConnect = false;
+    lastDisconnectReason = 0;
     stopServers();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    WiFi.setHostname(hostname.c_str());
-    WiFi.begin(ssid.c_str(), password.c_str());
+    prepareStaRadio(true);
+    beginStaWith(ssid, password);
     state = WifiState::CONNECTING;
     connectionStartTime = millis();
     touchActivity();
@@ -322,13 +357,10 @@ struct WifiManager::Impl {
     }
     Serial.printf("[WiFi] Improv connecting to %s...\n", newSsid);
     active->stopServers();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-    delay(100);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    WiFi.setHostname(active->hostname.c_str());
-    WiFi.begin(newSsid, newPass);
+    active->lastDisconnectReason = 0;
+    active->prepareStaRadio(false);
+    active->beginStaWith(String(newSsid != nullptr ? newSsid : ""),
+                         String(newPass != nullptr ? newPass : ""));
     int attempts = 0;
     // Wait up to 8s (16 * 500ms) to avoid browser RPC timeout (~10s).
     while (WiFi.status() != WL_CONNECTED && attempts < 16) {
@@ -474,7 +506,8 @@ struct WifiManager::Impl {
     if (scanStatus >= 0) {
       buildNetworksHtml(scanStatus);
       WiFi.scanDelete();
-    } else if (scanStatus == WIFI_SCAN_FAILED) {
+      hasScanResults = true;
+    } else if (!hasScanResults && scanStatus == WIFI_SCAN_FAILED) {
       WiFi.scanNetworks(true, false, false, 150);
       if (cachedNetworksHtml.length() == 0) {
         cachedNetworksHtml =
@@ -484,16 +517,27 @@ struct WifiManager::Impl {
     }
 
     String html = FPSTR(WIFI_PORTAL_HTML);
-    const String metaRefresh = (scanStatus == WIFI_SCAN_RUNNING || scanStatus == WIFI_SCAN_FAILED)
-                                   ? "<meta http-equiv='refresh' content='3'>"
-                                   : "";
+    const String metaRefresh = !hasScanResults ? "<meta http-equiv='refresh' content='3'>" : "";
     html.replace("%META_REFRESH%", metaRefresh);
     html.replace("%FW_VERSION%", FW_VERSION);
     html.replace("%NETWORK_LIST%", cachedNetworksHtml);
     html.replace("%SSID%", htmlEscape(ssid));
     html.replace("%HOSTNAME%", htmlEscape(hostname));
+    html.replace("%ALWAYS_ON_CHECKED%", isWifiAlwaysOn(idleTimeoutSec) ? "checked" : "");
     html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
     webServer->send(200, "text/html", html);
+  }
+
+  void sendWifiSavedPage() {
+    String html = FPSTR(WIFI_SAVED_HTML);
+    html.replace("%SSID%", htmlEscape(ssid));
+    html.replace("%HOSTNAME%", htmlEscape(hostname));
+    html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
+    webServer->sendHeader("Connection", "close");
+    webServer->send(200, "text/html", html);
+    webServer->client().flush();
+    pendingStaConnect = true;
+    staConnectAtMs = millis() + 1500;
   }
 
   void handlePortalSave() {
@@ -501,8 +545,8 @@ struct WifiManager::Impl {
     String newSsid = webServer->arg("ssid");
     String newPass = webServer->arg("pass");
     String newHost = webServer->arg("hostname");
+    const bool alwaysOn = webServer->hasArg("always_on") && webServer->arg("always_on") == "1";
     newSsid.trim();
-    newPass.trim();
     newHost.trim();
 
     if (newSsid.length() == 0) {
@@ -510,16 +554,11 @@ struct WifiManager::Impl {
       return;
     }
 
+    WiFi.scanDelete();
+    applyAlwaysOnPref(alwaysOn);
     saveCredentials(newSsid, newPass, newHost, true);
     Serial.printf("[WiFi] Saved credentials via captive portal: %s\n", ssid.c_str());
-
-    String html = FPSTR(WIFI_SAVED_HTML);
-    html.replace("%SSID%", htmlEscape(ssid));
-    webServer->sendHeader("Connection", "close");
-    webServer->send(200, "text/html", html);
-    webServer->client().flush();
-    delay(1000);
-    ESP.restart();
+    sendWifiSavedPage();
   }
 
   void handleDashboard() {
@@ -530,6 +569,15 @@ struct WifiManager::Impl {
     html.replace("%IP%", WiFi.localIP().toString());
     html.replace("%RSSI%", String(WiFi.RSSI()));
     html.replace("%HOSTNAME%", htmlEscape(hostname));
+    char wifiPowerBuf[24];
+    if (isWifiAlwaysOn(idleTimeoutSec)) {
+      snprintf(wifiPowerBuf, sizeof(wifiPowerBuf), "Always On");
+    } else {
+      char toBuf[12];
+      formatTimeoutLabel(idleTimeoutSec, toBuf, sizeof(toBuf));
+      snprintf(wifiPowerBuf, sizeof(wifiPowerBuf), "Idle off (%s)", toBuf);
+    }
+    html.replace("%WIFI_POWER%", wifiPowerBuf);
     html.replace("%CONFIG_SOURCE%",
                  configSource.length() > 0 ? htmlEscape(configSource) : String("Built-in"));
     html.replace("%AP_SSID%", htmlEscape(apSsid));
@@ -549,6 +597,7 @@ struct WifiManager::Impl {
     String html = FPSTR(WIFI_SETTINGS_HTML);
     html.replace("%SSID%", htmlEscape(ssid));
     html.replace("%HOSTNAME%", htmlEscape(hostname));
+    html.replace("%ALWAYS_ON_CHECKED%", isWifiAlwaysOn(idleTimeoutSec) ? "checked" : "");
     html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
     webServer->send(200, "text/html", html);
   }
@@ -559,9 +608,9 @@ struct WifiManager::Impl {
     String newPass = webServer->arg("pass");
     String newHost = webServer->arg("hostname");
     const bool openNet = webServer->hasArg("open_net") && webServer->arg("open_net") == "1";
+    const bool alwaysOn = webServer->hasArg("always_on") && webServer->arg("always_on") == "1";
 
     newSsid.trim();
-    newPass.trim();
     newHost.trim();
 
     if (newSsid.length() == 0) {
@@ -578,16 +627,11 @@ struct WifiManager::Impl {
       passToSave = newPass;
     }
 
+    WiFi.scanDelete();
+    applyAlwaysOnPref(alwaysOn);
     saveCredentials(newSsid, passToSave, newHost, true);
     Serial.printf("[WiFi] Updated credentials via dashboard: %s\n", ssid.c_str());
-
-    String html = FPSTR(WIFI_SAVED_HTML);
-    html.replace("%SSID%", htmlEscape(ssid));
-    webServer->sendHeader("Connection", "close");
-    webServer->send(200, "text/html", html);
-    webServer->client().flush();
-    delay(1000);
-    ESP.restart();
+    sendWifiSavedPage();
   }
 
   void sendActionResult(const char* headingColor, const char* heading, const char* message) {
@@ -1157,6 +1201,8 @@ struct WifiManager::Impl {
     doc["ap_ssid"] = apSsid;
     doc["config_source"] = configSource.length() > 0 ? configSource : String("Built-in");
     doc["idle_timeout_s"] = idleTimeoutSec;
+    doc["wifi_always_on"] = isWifiAlwaysOn(idleTimeoutSec);
+    doc["last_error"] = formatWifiDisconnectReason(lastDisconnectReason);
     const std::string sttUrl = appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
     doc["stt_enabled"] = appHooks.isSttEnabled != nullptr ? appHooks.isSttEnabled() : false;
     doc["stt_configured"] = !sttUrl.empty();
@@ -1172,6 +1218,9 @@ struct WifiManager::Impl {
 
   void startAPMode(bool manual) {
     clearPendingManual();
+    pendingStaConnect = false;
+    hasScanResults = false;
+    lastDisconnectReason = 0;
     stopServers();
     state = WifiState::AP_MODE;
     manualApMode = manual;
@@ -1186,7 +1235,6 @@ struct WifiManager::Impl {
     delay(100);
 
     WiFi.mode(WIFI_AP_STA);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
     delay(100);
 
     WiFi.softAPConfig(AP_IP, AP_IP, AP_SUBNET);
@@ -1209,6 +1257,7 @@ struct WifiManager::Impl {
     webServer->on("/", HTTP_GET, [this]() { handlePortalRoot(); });
     webServer->on("/scan", HTTP_GET, [this]() {
       touchActivity();
+      hasScanResults = false;
       WiFi.scanNetworks(true, false, false, 150);
       String html = FPSTR(WIFI_SCANNING_HTML);
       webServer->send(200, "text/html", html);
@@ -1281,6 +1330,8 @@ struct WifiManager::Impl {
 
   void stopWifi() {
     otaInProgress = false;
+    pendingStaConnect = false;
+    lastDisconnectReason = 0;
     resetConfigUploadState();
     sendQueue.clear();
     clearPendingManual();
@@ -1307,6 +1358,14 @@ WifiManager::WifiManager() : impl_(new Impl()) {}
 
 WifiManager::~WifiManager() {
   if (impl_ != nullptr) {
+    if (impl_->discEventId != 0) {
+      WiFi.removeEvent(impl_->discEventId);
+      impl_->discEventId = 0;
+    }
+    if (impl_->gotIpEventId != 0) {
+      WiFi.removeEvent(impl_->gotIpEventId);
+      impl_->gotIpEventId = 0;
+    }
     impl_->stopServers();
     delete impl_->improv;
     impl_->improv = nullptr;
@@ -1323,6 +1382,31 @@ void WifiManager::begin(const char* configSourceLabel) {
   impl_->apSsid = computeApSsid();
   impl_->loadPrefs();
   impl_->initImprov();
+  Impl::active = impl_;
+
+  if (impl_->discEventId == 0) {
+    impl_->discEventId = WiFi.onEvent(
+        WiFiEventFuncCb([](arduino_event_id_t, arduino_event_info_t info) {
+          if (Impl::active == nullptr) {
+            return;
+          }
+          const uint8_t reason = info.wifi_sta_disconnected.reason;
+          if (reason != 8) {  // WIFI_REASON_ASSOC_LEAVE
+            Impl::active->lastDisconnectReason = reason;
+          }
+        }),
+        ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
+  if (impl_->gotIpEventId == 0) {
+    impl_->gotIpEventId = WiFi.onEvent(
+        WiFiEventFuncCb([](arduino_event_id_t, arduino_event_info_t) {
+          if (Impl::active == nullptr) {
+            return;
+          }
+          Impl::active->lastDisconnectReason = 0;
+        }),
+        ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  }
 
   if (impl_->consumeForceApFlag()) {
     Serial.println("[WiFi] Forced AP mode requested. Launching setup portal...");
@@ -1348,6 +1432,21 @@ void WifiManager::feedImprovByte(uint8_t byte) {
 }
 
 void WifiManager::update() {
+  if (impl_->pendingStaConnect) {
+    if (impl_->dnsServer != nullptr) {
+      impl_->dnsServer->processNextRequest();
+    }
+    if (impl_->webServer != nullptr) {
+      impl_->webServer->handleClient();
+    }
+    if (static_cast<int32_t>(millis() - impl_->staConnectAtMs) >= 0) {
+      impl_->pendingStaConnect = false;
+      impl_->manualApMode = false;
+      impl_->connectSTA();
+    }
+    return;
+  }
+
   while (impl_->improv != nullptr && impl_->improvStream.available() > 0) {
     impl_->improv->handleSerial();
   }
@@ -1370,6 +1469,7 @@ void WifiManager::update() {
   const uint32_t now = millis();
 
   if (!impl_->otaInProgress && !impl_->configUploadInProgress && !impl_->pendingManualConnect &&
+      !impl_->pendingStaConnect &&
       (impl_->state == WifiState::CONNECTED || impl_->state == WifiState::AP_MODE ||
        impl_->state == WifiState::DISCONNECTED) &&
       isIdleTimeoutExpired(now, impl_->lastActivityMs, impl_->idleTimeoutSec)) {
@@ -1410,11 +1510,13 @@ void WifiManager::update() {
         impl_->startStaWebServer();
       } else if (now - impl_->connectionStartTime >= timeoutMs) {
         if (impl_->pendingManualConnect) {
-          Serial.println("[WiFi] Manual connection attempt timed out");
+          Serial.printf("[WiFi] Manual connection attempt timed out (reason=%u)\n",
+                        static_cast<unsigned>(impl_->lastDisconnectReason));
           impl_->clearPendingManual();
           WiFi.disconnect(true, false);
         } else {
-          Serial.println("[WiFi] Connection attempt timed out. Retrying later...");
+          Serial.printf("[WiFi] Connection attempt timed out (reason=%u). Retrying later...\n",
+                        static_cast<unsigned>(impl_->lastDisconnectReason));
         }
         impl_->state = WifiState::DISCONNECTED;
         impl_->lastReconnectAttempt = now;
@@ -1424,7 +1526,8 @@ void WifiManager::update() {
 
     case WifiState::CONNECTED:
       if (status != WL_CONNECTED) {
-        Serial.println("[WiFi] Connection lost");
+        Serial.printf("[WiFi] Connection lost (reason=%u)\n",
+                      static_cast<unsigned>(impl_->lastDisconnectReason));
         impl_->stopServers();
         impl_->state = WifiState::DISCONNECTED;
         impl_->lastReconnectAttempt = now;
@@ -1495,18 +1598,14 @@ void WifiManager::connectManual(const char* newSsid, const char* newPass) {
   impl_->stopServers();
   impl_->manualApMode = false;
   impl_->improvJustConnected = false;
+  impl_->pendingStaConnect = false;
   impl_->pendingManualConnect = true;
   impl_->pendingSsid = newSsid;
   impl_->pendingPassword = newPass != nullptr ? newPass : "";
+  impl_->lastDisconnectReason = 0;
 
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(false);
-  WiFi.disconnect();
-  delay(50);
-  WiFi.setTxPower(WIFI_POWER_11dBm);
-  WiFi.setHostname(impl_->hostname.c_str());
-  WiFi.begin(impl_->pendingSsid.c_str(), impl_->pendingPassword.c_str());
+  impl_->prepareStaRadio(false);
+  impl_->beginStaWith(impl_->pendingSsid, impl_->pendingPassword);
 
   impl_->state = WifiState::CONNECTING;
   impl_->connectionStartTime = millis();
@@ -1557,6 +1656,7 @@ WifiSnapshot WifiManager::getSnapshot() const {
   snap.apSsid = impl_->apSsid.c_str();
   snap.hostname = impl_->hostname.c_str();
   snap.hasCredentials = impl_->ssid.length() > 0;
+  snap.lastError = formatWifiDisconnectReason(impl_->lastDisconnectReason);
 
   if (impl_->state == WifiState::CONNECTED) {
     snap.ssid = WiFi.SSID().c_str();

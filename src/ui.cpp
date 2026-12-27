@@ -28,35 +28,38 @@ const char* formatKeyName(char key, char* buf, size_t bufLen) {
   }
 }
 
-void drawWifiIndicator(WifiState wifiState, int16_t rightX, int16_t centerY) {
-  if (wifiState == WifiState::IDLE) {
-    return;
-  }
-
-  if (wifiState == WifiState::AP_MODE) {
-    canvas.setFont(&fonts::Font0);
-    canvas.setTextColor(Theme::WIFI_AP, Theme::SURFACE);
-    canvas.setTextDatum(middle_right);
-    canvas.drawString("AP", rightX, centerY);
-    return;
-  }
-
+void drawWifiFan(WifiState wifiState, int16_t leftX, int16_t topY) {
   uint16_t color = Theme::WIFI_OFF;
   if (wifiState == WifiState::CONNECTED) {
     color = Theme::WIFI_CONNECTED;
   } else if (wifiState == WifiState::CONNECTING) {
     color = Theme::WIFI_CONNECTING;
+  } else if (wifiState == WifiState::AP_MODE) {
+    color = Theme::WIFI_AP;
   } else if (wifiState == WifiState::DISCONNECTED) {
     color = Theme::WIFI_ERROR;
   }
 
-  // Three compact ascending signal bars ending at rightX.
-  const int16_t baseY = centerY + 3;
-  const int16_t barW = 2;
-  const int16_t gap = 2;
-  canvas.fillRect(rightX - (barW * 3 + gap * 2), baseY - 3, barW, 3, color);
-  canvas.fillRect(rightX - (barW * 2 + gap), baseY - 5, barW, 5, color);
-  canvas.fillRect(rightX - barW, baseY - 7, barW, 7, color);
+  // Symmetric 10x9 Wi-Fi fan (3 concentric arcs + centered 2x2 dot).
+  static constexpr uint16_t kWifiFanRows[9] = {
+      0x0FC,  // ..######..
+      0x186,  // .##....##.
+      0x201,  // #........#
+      0x078,  // ...####...
+      0x084,  // ..#....#..
+      0x030,  // ....##....
+      0x048,  // ...#..#...
+      0x030,  // ....##....
+      0x030,  // ....##....
+  };
+  for (int16_t r = 0; r < 9; ++r) {
+    const uint16_t rowBits = kWifiFanRows[r];
+    for (int16_t c = 0; c < 10; ++c) {
+      if ((rowBits & (1U << (9 - c))) != 0) {
+        canvas.drawPixel(leftX + c, topY + r, color);
+      }
+    }
+  }
 }
 
 void drawStatusBar(const char* title, int batteryPct, WifiState wifiState) {
@@ -83,9 +86,14 @@ void drawStatusBar(const char* title, int batteryPct, WifiState wifiState) {
   char batBuf[8];
   snprintf(batBuf, sizeof(batBuf), "%d%%", clamped);
 
+  constexpr int16_t wifiW = 10;
+  constexpr int16_t wifiH = 9;
+  const int16_t wifiX = marginX + barW - wifiW - 7;
+  const int16_t wifiY = marginY + (barH - wifiH) / 2;
+
   constexpr int16_t iconW = 16;
   constexpr int16_t iconH = 9;
-  const int16_t iconX = marginX + barW - iconW - 9;
+  const int16_t iconX = wifiX - 4 - (iconW + 2);
   const int16_t iconY = marginY + (barH - iconH) / 2;
 
   // Battery shell + terminal nub
@@ -103,8 +111,8 @@ void drawStatusBar(const char* title, int batteryPct, WifiState wifiState) {
   canvas.setTextDatum(middle_right);
   canvas.drawString(batBuf, iconX - 4, marginY + (barH / 2));
 
-  // Wi-Fi status indicator placed left of battery percentage
-  drawWifiIndicator(wifiState, iconX - 31, marginY + (barH / 2));
+  // Wi-Fi fan status indicator placed right of battery icon
+  drawWifiFan(wifiState, wifiX, wifiY);
 }
 
 void drawCommandGrid(const Device& device, size_t page,
@@ -190,6 +198,15 @@ void drawStatusPill(const char* statusText, uint16_t borderColor, uint16_t textC
   canvas.drawString(statusText, SCREEN_WIDTH / 2, pillY + (pillH / 2) + 1);
 }
 
+void drawVersionCorner() {
+  char verBuf[20];
+  snprintf(verBuf, sizeof(verBuf), "v%s", FW_VERSION);
+  canvas.setFont(&fonts::TomThumb);
+  canvas.setTextDatum(bottom_right);
+  canvas.setTextColor(Theme::OVERLAY1, Theme::BG);
+  canvas.drawString(verBuf, SCREEN_WIDTH - 4, SCREEN_HEIGHT - 3);
+}
+
 }  // namespace
 
 void uiInit() {
@@ -216,6 +233,7 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
     canvas.setTextDatum(middle_center);
     canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
     canvas.drawString("No devices", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2);
+    drawVersionCorner();
     canvas.pushSprite(0, 0);
     return;
   }
@@ -298,9 +316,10 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
     snprintf(footer, sizeof(footer), ",/ Move | Ent Open | w:WiFi");
   }
   canvas.setFont(&fonts::Font0);
-  canvas.setTextDatum(bottom_center);
+  canvas.setTextDatum(bottom_left);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
-  canvas.drawString(footer, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+  canvas.drawString(footer, 8, SCREEN_HEIGHT - 3);
+  drawVersionCorner();
 
   canvas.pushSprite(0, 0);
 }
@@ -328,6 +347,7 @@ void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, 
   canvas.setTextDatum(bottom_center);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
   canvas.drawString(footer, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+  drawVersionCorner();
 
   canvas.pushSprite(0, 0);
 }
@@ -481,7 +501,11 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
       accent = Theme::WIFI_ERROR;
       pillText = Theme::WIFI_ERROR;
       snprintf(line1, sizeof(line1), "SSID: %.26s", wifi.ssid.c_str());
-      snprintf(line2, sizeof(line2), "Retrying in background...");
+      if (!wifi.lastError.empty()) {
+        snprintf(line2, sizeof(line2), "Err: %.27s", wifi.lastError.c_str());
+      } else {
+        snprintf(line2, sizeof(line2), "Retrying in background...");
+      }
       snprintf(line3, sizeof(line3), "Press a for AP setup portal");
       footer = "a:AP r:Retry x:Forget `:Back";
       break;
@@ -574,9 +598,13 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
   const char* forgetVal = wifi.hasCredentials ? "Saved" : "None";
   const uint16_t forgetColor = wifi.hasCredentials ? Theme::WIFI_ERROR : Theme::WIFI_OFF;
 
-  char wifiToBuf[8];
-  formatTimeoutLabel(prefs.wifiTimeoutSec, wifiToBuf, sizeof(wifiToBuf));
-  const uint16_t wifiToColor = prefs.wifiTimeoutSec > 0 ? Theme::ACCENT_WIFI : Theme::SUBTEXT;
+  const bool alwaysOn = isWifiAlwaysOn(prefs.wifiTimeoutSec);
+  const char* alwaysOnVal = alwaysOn ? "ON" : "OFF";
+  const uint16_t alwaysOnColor = alwaysOn ? Theme::WIFI_CONNECTED : Theme::SUBTEXT;
+
+  char wifiToBuf[12];
+  formatWifiTimeoutLabel(prefs.wifiTimeoutSec, wifiToBuf, sizeof(wifiToBuf));
+  const uint16_t wifiToColor = alwaysOn ? Theme::WIFI_CONNECTED : Theme::ACCENT_WIFI;
 
   const char* bleVal = "OFF";
   uint16_t bleColor = Theme::SUBTEXT;
@@ -653,6 +681,9 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
   };
   const SettingsRow rows[] = {
       {"Wi-Fi", wifiVal, wifiColor},
+      {"Wi-Fi Always On", alwaysOnVal, alwaysOnColor},
+      {"Home Assistant", haVal, haColor},
+      {"HA State Poll", haPollVal, haPollColor},
       {"Wi-Fi Timeout", wifiToBuf, wifiToColor},
       {"Manual Wi-Fi", "SSID/Pass >", Theme::SUBTEXT},
       {"Start AP Portal", apVal, apColor},
@@ -669,9 +700,8 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       {"IR Learn", "Start >", Theme::ACCENT_TV},
       {"IR RX Pin", irRxVal, Theme::ACCENT_TV},
       {"Voice STT", sttVal, sttColor},
-      {"Home Assistant", haVal, haColor},
-      {"HA State Poll", haPollVal, haPollColor},
       {"Reload Config", reloadVal, reloadColor},
+      {"About", "v" FW_VERSION " >", Theme::SUBTEXT},
   };
   static_assert(sizeof(rows) / sizeof(rows[0]) == SETTINGS_ITEM_COUNT,
                 "Settings rows must match SettingsItem enum");
@@ -1211,6 +1241,44 @@ void uiDrawHaSetup(const HaSetupView& view, WifiState wifiState, int batteryPct)
   canvas.setTextDatum(bottom_center);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
   canvas.drawString(footer, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+
+  canvas.pushSprite(0, 0);
+}
+
+void uiDrawAbout(WifiState wifiState, int batteryPct, const char* configSourceName,
+                 size_t deviceCount) {
+  canvas.fillScreen(Theme::BG);
+  drawStatusBar("About", batteryPct, wifiState);
+  drawStatusPill("cpa-remote v" FW_VERSION, Theme::ACCENT_TV, Theme::TEXT);
+
+  constexpr int16_t boxX = 8;
+  constexpr int16_t boxY = 54;
+  constexpr int16_t boxW = SCREEN_WIDTH - 16;
+  constexpr int16_t boxH = 64;
+  canvas.fillRoundRect(boxX, boxY, boxW, boxH, 6, Theme::MANTLE);
+  canvas.drawRoundRect(boxX, boxY, boxW, boxH, 6, Theme::ACCENT_TV);
+
+  canvas.setFont(&fonts::Font0);
+  canvas.setTextDatum(middle_center);
+  canvas.setTextColor(Theme::TEXT, Theme::MANTLE);
+  canvas.drawString(DEVICE_DISPLAY_NAME, SCREEN_WIDTH / 2, boxY + 12);
+
+  char lineBuf[44];
+  const char* src =
+      (configSourceName != nullptr && configSourceName[0] != '\0') ? configSourceName : "Built-in";
+  snprintf(lineBuf, sizeof(lineBuf), "Config: %s (%u dev)", src,
+           static_cast<unsigned>(deviceCount));
+  canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+  canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 26);
+
+  canvas.drawString("Built: " __DATE__, SCREEN_WIDTH / 2, boxY + 40);
+
+  canvas.setTextColor(Theme::ACCENT_WIFI, Theme::MANTLE);
+  canvas.drawString("nicholaswilde/cpa-remote", SCREEN_WIDTH / 2, boxY + 54);
+
+  canvas.setTextDatum(bottom_center);
+  canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
+  canvas.drawString("Ent / `:Back to Settings", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
 
   canvas.pushSprite(0, 0);
 }

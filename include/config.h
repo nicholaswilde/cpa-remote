@@ -86,5 +86,6 @@ constexpr uint16_t WIFI_CONNECTED = Catppuccin::Mocha::green;
 constexpr uint16_t WIFI_CONNECTING = Catppuccin::Mocha::yellow;
 constexpr uint16_t WIFI_AP = Catppuccin::Mocha::mauve;
 constexpr uint16_t WIFI_OFF = Catppuccin::Mocha::overlay0;
+constexpr uint16_t OVERLAY1 = Catppuccin::Mocha::overlay1;
 constexpr uint16_t WIFI_ERROR = Catppuccin::Mocha::red;
 }  // namespace Theme
