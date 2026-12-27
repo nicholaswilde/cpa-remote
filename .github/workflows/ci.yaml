@@ -89,5 +89,22 @@ jobs:
       - name: Install PlatformIO Core
         run: pip install --upgrade platformio
 
+      - name: Install lcov
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lcov
+
       - name: Run native C++ unit tests
         run: pio test -e native
+
+      - name: Generate coverage report
+        run: |
+          lcov --config-file .lcovrc --capture --base-directory . --directory .pio/build/native/ --output-file lcov_raw.info
+          lcov --config-file .lcovrc --remove lcov_raw.info '*/.pio/*' '*/test/*' '/usr/*' -o lcov.info
+          lcov --config-file .lcovrc --list lcov.info
+
+      - name: Upload coverage to Coveralls
+        uses: coverallsapp/github-action@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: lcov.info

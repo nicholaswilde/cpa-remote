@@ -1,6 +1,8 @@
 ---
 version: '3'
 
+dotenv: ['.env']
+
 vars:
   PIO_ENV: '{{.PIO_ENV | default "m5stack-stamps3"}}'
   PIO:
@@ -76,6 +78,30 @@ tasks:
     cmds:
       - task: test:py
       - task: test:native
+
+  coverage:report:
+    desc: Generate and display native C++ coverage report
+    cmds:
+      - find .pio/build/native -name '*.gcda' -delete 2>/dev/null || true
+      - task: test:native
+      - lcov --config-file .lcovrc --capture --base-directory . --directory .pio/build/native/ --output-file lcov_raw.info
+      - lcov --config-file .lcovrc --remove lcov_raw.info '*/.pio/*' '*/test/*' '/usr/*' -o lcov.info
+      - lcov --config-file .lcovrc --list lcov.info
+      - defer: rm -f lcov_raw.info lcov.info
+
+  coverage:upload:
+    desc: Generate and upload coverage report to Coveralls.io
+    dotenv: ['.env']
+    preconditions:
+      - sh: 'test -n "$COVERALLS_REPO_TOKEN"'
+        msg: "COVERALLS_REPO_TOKEN is not set. Please add it to your .env file."
+    cmds:
+      - find .pio/build/native -name '*.gcda' -delete 2>/dev/null || true
+      - task: test:native
+      - lcov --config-file .lcovrc --capture --base-directory . --directory .pio/build/native/ --output-file lcov_raw.info
+      - lcov --config-file .lcovrc --remove lcov_raw.info '*/.pio/*' '*/test/*' '/usr/*' -o lcov.info
+      - coveralls report lcov.info -n -r "$COVERALLS_REPO_TOKEN"
+      - defer: rm -f lcov_raw.info lcov.info
 
   release:
     desc: Validate, bump version.txt, tag, and push release atomically
