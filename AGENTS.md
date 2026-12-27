@@ -11,22 +11,38 @@ Operational guide for AI agents working in this repository.
 ```text
 cpa-remote/
 ├── .agents/
+│   ├── design.md               # Catppuccin Mocha design tokens (on-device + web portal)
 │   ├── rules/                  # Global rule symlinks + cpa-remote-rules.md
 │   ├── skills/                 # Repo-specific agent skills
 │   └── skills_catalog.md       # Skills index table
 ├── .github/workflows/ci.yaml   # PlatformIO build + merged binary + tag release
+├── examples/
+│   ├── cpa-remote.json         # Sample JSON config (Apple TV, hybrid BLE, LG TV)
+│   └── remotes/lg_tv.ir        # Sample Flipper .ir file with key: overrides
 ├── include/
+│   ├── app_prefs.h             # Isolated NVS app preferences API (sound, last device)
 │   ├── ble_remote.h            # Isolated BLE HID Keyboard API (no BleKeyboard.h leak)
-│   ├── config.h                # Pins (IR GPIO 44), display constants, Catppuccin Mocha theme
+│   ├── config.h                # Pins (IR GPIO 44, SD SPI), display constants, theme
+│   ├── config_loader.h         # Runtime JSON + Flipper .ir config loader API
 │   ├── ir_types.h              # IrProtocol, IrCommand, DeviceMode, Device types
-│   ├── devices.h               # Device registry (Apple TV IR, BLE Remote, placeholder TV)
-│   └── ui.h                    # UI declarations
+│   ├── devices.h               # Built-in default device builder declarations
+│   ├── ui.h                    # UI declarations
+│   ├── wifi_manager.h          # Isolated custom Wi-Fi manager API (no WiFi/WebServer leak)
+│   └── wifi_portal_html.h      # Catppuccin Mocha PROGMEM HTML/CSS/JS portal templates
 ├── scripts/
+│   ├── ir_to_json.py           # Converts Flipper .ir files into cpa-remote JSON config
 │   └── merge_firmware.py       # Injects FW_VERSION + runs esptool merge_bin
 ├── src/
+│   ├── app_prefs.cpp           # NVS-backed sound toggle and last-device persistence
 │   ├── ble_remote.cpp          # NimBLE HID Keyboard implementation (isolated headers)
+│   ├── config_loader.cpp       # SD/LittleFS JSON + Flipper .ir parser & defaults
 │   ├── main.cpp                # Setup, loop, state machine, keyboard, IR & BLE dispatch
-│   └── ui.cpp                  # 240x135 M5Canvas sprite renderer
+│   ├── ui.cpp                  # 240x135 M5Canvas sprite renderer
+│   └── wifi_manager.cpp        # Captive portal, STA dashboard, OTA /update, Improv serial
+├── test/
+│   └── test_config_loader/     # PlatformIO native Unity tests for config_loader
+├── tests/
+│   └── test_ir_to_json.py      # pytest suite for scripts/ir_to_json.py
 ├── Taskfile.yml                # go-task build/flash/monitor/merge/clean workflows
 ├── platformio.ini              # Board env, lib_deps, extra_scripts
 └── version.txt                 # Semantic version injected as FW_VERSION
@@ -36,7 +52,9 @@ cpa-remote/
 
 - **Board**: `m5stack-stamps3` (ESP32-S3), `espressif32@6.9.0`, Arduino framework.
 - **IR Emitter**: GPIO `44` (38 kHz) via `crankyoldgit/IRremoteESP8266` (`IRsend.h`).
+- **Config Storage**: microSD SPI (`SCK=40, MISO=39, MOSI=14, CS=12`) → LittleFS (`formatOnFail=false`) → built-in defaults; parses `/cpa-remote.json` (`bblanchon/ArduinoJson@^7.3.0`) and Flipper `/remotes/*.ir` (no C++ exceptions `-fno-exceptions`).
 - **BLE HID Keyboard**: `h2zero/NimBLE-Arduino@^1.4.2` + `t-vk/ESP32 BLE Keyboard@^0.3.2` (`-D USE_NIMBLE`); isolate `<BleKeyboard.h>` / `<NimBLEDevice.h>` inside `src/ble_remote.cpp` only to avoid `KEY_*` collisions with `M5Cardputer`.
+- **Wi-Fi Manager**: Custom NVS-backed (`Preferences`), AP-on-demand (`cpa-remote-XXXX`, DNS captive portal on `192.168.4.1`), STA dashboard (`http://cpa-remote.local` via `ESPmDNS`), Catppuccin Mocha web OTA (`/update` via `Update`), and Improv Wi-Fi serial provisioning (`jnthas/Improv WiFi Library@^0.0.4`, `CF_ESP32_S3`). Isolate `<WiFi.h>`, `<WebServer.h>`, `<DNSServer.h>`, `<ESPmDNS.h>`, `<Preferences.h>`, `<Update.h>`, and `<ImprovWiFiLibrary.h>` inside `src/wifi_manager.cpp` only; derive AP MAC suffix via `esp_efuse_mac_get_default`.
 - **Display**: `240x135`, rotation `0` (`M5GFX@0.3.x` applies `offset_rotation = 1`), single 16-bit `M5Canvas` sprite pushed with `pushSprite(0, 0)`.
 - **Keyboard**: Cardputer-Adv TCA8418 I2C expander (auto-selected by `M5Cardputer@1.1.1` when `M5.getBoard() == board_M5CardputerADV`).
   - `status.space` duplicates `' '` in `status.word` — handle printable chars (including `' '`) from `status.word` only.
@@ -54,6 +72,7 @@ cpa-remote/
 - `task clean` — remove build artifacts.
 - `task erase` — erase ESP32-S3 flash.
 - `task check` — run PlatformIO static analysis.
+- `task test` — run unit tests (`task test:py` + `task test:native`).
 
 `Taskfile.yml` resolves `pio` on `PATH` with fallback to `$HOME/.platformio/penv/bin/pio`.
 

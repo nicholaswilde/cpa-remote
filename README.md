@@ -1,14 +1,17 @@
 # :tv: Cardputer Adv Remote :keyboard:
 
-Modular universal **IR + BLE HID keyboard remote** firmware for the **M5Stack Cardputer-Adv** (`m5stack-stamps3`, ESP32-S3), themed with **Catppuccin Mocha** and built with PlatformIO + Arduino.
+Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack Cardputer-Adv** (`m5stack-stamps3`, ESP32-S3)][https://shop.m5stack.com/products/m5stack-cardputer-adv-version-esp32-s3], themed with **Catppuccin Mocha** and built with PlatformIO + Arduino.
 
 ## :sparkles: Features
 
 - Flicker-free `240x135` `M5Canvas` sprite UI with pill status bar and live battery level.
 - Horizontal card launcher inspired by `M5Cardputer-UserDemo` (`,` / `/` move, `Enter` open, `` ` `` returns).
 - **Hybrid BLE Remote (`BLE + LG IR`)**: Pairs over Bluetooth LE (`NimBLE`) as `cpa-remote` for Apple TV navigation, media controls, and full QWERTY typing (`Tab` toggles `NAV` / `TYPE`), while sending LG TV IR (`=`, `-`, `m`, `p`) for volume, mute, and power.
-- Multi-protocol IR dispatch (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RAW` stub) on built-in IR LED (**GPIO 44**, 38 kHz).
-- Pre-configured **Apple TV** (IR NEC Pair ID `0xC5`), **BLE Remote** (`BLE + LG IR`), and **LG TV** (IR NEC) profiles.
+- Multi-protocol IR dispatch (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `RAW`) on built-in IR LED (**GPIO 44**, 38 kHz), with hold-to-repeat (`=`/`-`, `; . , /`).
+- Toggleable speaker click/error tones in **Settings** and automatic resume of the last opened device (or JSON `default_device`) on boot.
+- Pre-configured **Apple TV** (IR NEC Pair ID `0xC5`), **BLE Remote** (`BLE + LG IR`), and **LG TV** (IR NEC) profiles as built-in defaults.
+- **User-Editable Config**: Loads `/cpa-remote.json` and Flipper-IRDB `/remotes/*.ir` files (with optional `key:` overrides) from **microSD** or **LittleFS** fallback.
+- **Custom Wi-Fi Manager**: Battery-friendly auto-connect-if-saved / AP-on-demand setup (`cpa-remote-XXXX`), Catppuccin Mocha captive portal (`http://192.168.4.1`), STA dashboard (`http://cpa-remote.local`), web OTA firmware updates (`/update`), and Improv Wi-Fi serial provisioning.
 - Automatic post-build merged ESP32-S3 image (`cpa-remote-merged.bin`) ready for M5Launcher or web flashers.
 
 ## :keyboard: BLE Remote (Apple TV BLE + LG TV IR)
@@ -18,6 +21,9 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the **M5Stack Ca
 1. In the launcher, press `/` to select **BLE Remote**, then press `Enter`.
 2. On Apple TV, open **Settings → Remotes and Devices → Bluetooth → Other Devices → `cpa-remote`**.
 3. Wait for the status pill to turn green (`BLE Connected`).
+
+> [!TIP]
+> **Re-pairing / connection loops:** After reflashing or changing `ble_name`, press `Opt + Del` inside **BLE Remote** to clear bonds on Cardputer-Adv, select `cpa-remote` → **Forget Device** on Apple TV (**Settings → Remotes and Devices → Bluetooth**), then pair again.
 
 ### :video_game: `BLE · NAV` Keybindings
 
@@ -65,6 +71,36 @@ In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text dir
 | `i` | INPUT | `0x20DFD02F` |
 | `` ` `` | Back to Devices | — |
 
+## :signal_strength: Wi-Fi Manager
+
+Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, or toggle **Sound** feedback **ON/OFF** (or press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery.
+
+### Manual Wi-Fi Entry (`Settings → Manual Wi-Fi`)
+
+Modeled after `M5Cardputer-UserDemo`:
+
+- Prompts sequentially for **SSID** then **Password** (pre-filled with saved values if present; leave password blank for open networks).
+- Controls: `Enter` next/connect, `Del` backspace, `Fn + Del` clear line, `Tab` toggle password masking, `` ` `` cancel/back.
+- Saves credentials to NVS only after connecting successfully; press `Enter` after a failure to retry.
+
+### On-Device Controls
+
+| Key | Action |
+| --- | --- |
+| `a` | Start AP setup portal (`cpa-remote-XXXX` at `http://192.168.4.1`) |
+| `r` | Connect / retry saved Wi-Fi network |
+| `o` | Turn Wi-Fi radio off (keeps saved credentials) |
+| `x` | Forget saved Wi-Fi credentials and turn radio off |
+| `` ` `` | Back to Devices |
+
+### Web Portal & Endpoints
+
+- **AP Setup Mode** (`http://192.168.4.1`): Catppuccin Mocha captive portal with async network scanner (`/scan`), clickable SSID picker with RSSI/lock status, password eye toggle, mDNS hostname field, and OTA link (`/update`).
+- **STA Dashboard** (`http://cpa-remote.local` or device IP): Shows SSID, IP, RSSI, mDNS host, and config source, with actions for **Wi-Fi Settings** (`/wifi`), **Firmware Update** (`/update`), **Reboot to AP Setup Mode** (`/reboot_ap`), and **Forget Wi-Fi & Reset** (`/reset`).
+- **Status JSON** (`/api/status`): Returns current version, Wi-Fi state, SSID, IP, RSSI, hostname, AP SSID, and config source.
+- **Web OTA** (`/update`): Drag-and-drop update page. Upload **`firmware.bin`** (app image), **not** `cpa-remote-merged.bin`.
+- **Improv Wi-Fi (Serial)**: Provision Wi-Fi credentials directly over USB serial (`115200` baud) using any Improv-compatible web tool.
+
 ## :hammer_and_wrench: Commands
 
 Requires [Task](https://taskfile.dev/) and [PlatformIO Core](https://platformio.org/):
@@ -78,6 +114,7 @@ task uam       # Upload and monitor
 task eau       # Erase flash and upload
 task clean     # Clean build artifacts
 task check     # PlatformIO static analysis
+task uploadfs  # Upload LittleFS data/ directory
 ```
 
 `platformio.ini` sets `upload_flags = --no-stub` at `460800` baud for reliable ESP32-S3 USB-Serial/JTAG flashing (note: `task erase` / `task eau` still require the esptool stub).
@@ -101,18 +138,45 @@ Build with `task merge` to produce:
 - **M5Launcher:** Copy `cpa-remote-merged.bin` (or `firmware.bin`) to the SD card and launch from the M5Launcher menu.
 - **esp32-web-flasher / esptool:** Flash `cpa-remote-merged.bin` at offset **`0x0`** with chip **`esp32s3`**.
 
-## :heavy_plus_sign: Adding a Device
+## :file_folder: Custom Config (SD Card / LittleFS)
 
-1. Define a command array in [include/devices.h](include/devices.h) (set `code = 0` for unmapped placeholders):
+At boot, `cpa-remote` checks **microSD** (`SCK=40, MISO=39, MOSI=14, CS=12`), then **LittleFS** internal flash (`data/` uploaded via `task uploadfs`), and falls back to built-in defaults when neither has config files.
 
-   ```cpp
-   constexpr IrCommand SOUNDBAR_COMMANDS[] = {
-       {'p', "POWER", IrProtocol::NEC, 0x00FF00FF, 32},
-       {'=', "VOL+", IrProtocol::NEC, 0x00FF807F, 32},
-       {'-', "VOL-", IrProtocol::NEC, 0x00FF40BF, 32},
-   };
-   ```
+- Launcher footer shows `SD` or `FS` when external config is active.
+- On IR remotes with more than 8 commands, press `Tab` to page the keybinding cheatsheet (`Tab:Pg X/Y`).
 
-2. Add an entry to `DEVICES[]` with a `Theme::*` accent from [include/config.h](include/config.h) and a `DeviceMode` (`DeviceMode::IR` or `DeviceMode::BLE_KEYBOARD`).
+### JSON Config (`/cpa-remote.json`)
 
+See [examples/cpa-remote.json](examples/cpa-remote.json) for a full example:
+
+- `ble_name`: optional Bluetooth keyboard name (default `"cpa-remote"`).
+- `default_device`: optional device name to open automatically on boot when no last-opened device is saved.
+- `include_defaults`: merge built-in devices (`true` by default when `devices` is omitted/empty, `false` when `devices` is provided).
+- `devices[]`: `name`, `subtitle`, `mode` (`"ir"` or `"ble"`), `accent` (Catppuccin Mocha name like `"blue"`, `"teal"`, `"mauve"`, `"peach"`), `hybrid_ir` (target IR device name or inline command array), and `commands[]`.
+- `commands[]`: `key` (single char or `"enter"`, `"space"`, `"del"`), `label`, `protocol` (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `RAW`), `code` (hex string or integer) + `bits`, or `freq` + `raw` timing array.
+
+### Flipper `.ir` Files (`/remotes/*.ir`)
+
+Drop Flipper-IRDB `.ir` files into `/remotes/` on the SD card (or `data/remotes/` for LittleFS). Supported protocols: `NEC`, `NECext`, `Samsung32`, `SIRC`, `SIRC15`, `SIRC20`, `RC5`, `RC5X`, `RC6`, and `raw`.
+
+Add an optional `key:` line to any command to bind a specific Cardputer key (omitted keys auto-assign by command name like `Power` → `p`, `Vol_up` → `=`, `Vol_dn` → `-`, `Mute` → `m`). See [examples/remotes/lg_tv.ir](examples/remotes/lg_tv.ir).
+
+To convert `.ir` files into a `cpa-remote.json` file (with matching protocol encoding and key mappings):
+
+```bash
+uv run scripts/ir_to_json.py examples/remotes/lg_tv.ir -o cpa-remote.json
+```
+
+## :heavy_plus_sign: Adding a Built-In Device
+
+1. Edit `buildDefaultDevices()` in [src/config_loader.cpp](src/config_loader.cpp) (use `code = 0` for unmapped placeholders).
+2. Set a `Theme::*` accent from [include/config.h](include/config.h) and a `DeviceMode` (`DeviceMode::IR` or `DeviceMode::BLE_KEYBOARD`).
 3. Run `task merge && task check`, then flash with `task flash`.
+
+## :balance_scale: License
+
+[Apache License 2.0](LICENSE)
+
+## :writing_hand: Author
+
+This project was started in 2026 by [Nicholas Wilde](https://github.com/nicholaswilde/).

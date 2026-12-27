@@ -1,37 +1,121 @@
 #include <Arduino.h>
 #include <IRsend.h>
 #include <M5Cardputer.h>
+#include <ctype.h>
+#include <ir_NEC.h>
 #include <stdio.h>
 
+#include "app_prefs.h"
 #include "ble_remote.h"
 #include "config.h"
-#include "devices.h"
+#include "config_loader.h"
 #include "ir_types.h"
 #include "ui.h"
+#include "wifi_manager.h"
 
 namespace {
 
 enum class ScreenState {
   LAUNCHER,
   REMOTE,
+  SETTINGS,
+  WIFI,
+  WIFI_MANUAL,
+};
+
+constexpr size_t COMMANDS_PER_PAGE = 8;
+constexpr size_t SETTINGS_ITEM_COUNT = 6;
+constexpr uint32_t CURSOR_BLINK_INTERVAL_MS = 500;
+constexpr size_t WIFI_SSID_MAX_LEN = 32;
+constexpr size_t WIFI_PASS_MAX_LEN = 64;
+
+struct KeyRepeatState {
+  bool active = false;
+  char key = 0;
+  bool fnHeld = false;
+  uint32_t pressedAtMs = 0;
+  uint32_t lastRepeatMs = 0;
+  bool repeating = false;
+  bool necRepeatArmed = false;
+
+  void reset() {
+    active = false;
+    key = 0;
+    fnHeld = false;
+    pressedAtMs = 0;
+    lastRepeatMs = 0;
+    repeating = false;
+    necRepeatArmed = false;
+  }
 };
 
 IRsend irsend(IR_LED_PIN);
+WifiManager wifiManager;
+LoadedConfig appConfig;
 ScreenState currentScreen = ScreenState::LAUNCHER;
+ScreenState wifiReturnScreen = ScreenState::LAUNCHER;
+WifiState lastWifiState = WifiState::IDLE;
+WifiManualView wifiManual;
+std::string manualSavedSsid;
+std::string manualSavedPass;
+std::string manualTypedPass;
+uint32_t lastCursorBlinkMs = 0;
 size_t selectedDevice = 0;
+size_t selectedSetting = 0;
+size_t remotePage = 0;
 int batteryPct = 100;
 uint32_t lastBatteryPollMs = 0;
 char statusText[40] = "Ready";
 bool bleTypeMode = false;
 bool lastBleConnected = false;
+bool soundEnabled = true;
+KeyRepeatState keyRepeat;
+
+void playClickTone() {
+  if (soundEnabled) {
+    M5Cardputer.Speaker.tone(AUDIO_CLICK_FREQ_HZ, AUDIO_CLICK_DURATION_MS);
+  }
+}
+
+void playErrorTone() {
+  if (soundEnabled) {
+    M5Cardputer.Speaker.tone(AUDIO_ERROR_FREQ_HZ, AUDIO_ERROR_DURATION_MS);
+  }
+}
+
+void setPairPrompt() {
+  snprintf(statusText, sizeof(statusText), "Pair: %s", appConfig.bleDeviceName.c_str());
+}
+
+void openManualWifi() {
+  wifiManager.getSavedCredentials(manualSavedSsid, manualSavedPass);
+  manualTypedPass = manualSavedPass;
+  wifiManual.step = WifiManualStep::WAIT_SSID;
+  wifiManual.ssid.clear();
+  wifiManual.inputBuffer = manualSavedSsid;
+  wifiManual.ip.clear();
+  wifiManual.cursorVisible = true;
+  wifiManual.maskPassword = false;
+  lastCursorBlinkMs = millis();
+  currentScreen = ScreenState::WIFI_MANUAL;
+}
 
 void renderCurrentScreen() {
-  if (currentScreen == ScreenState::LAUNCHER) {
-    uiDrawLauncher(DEVICES, DEVICE_COUNT, selectedDevice, batteryPct);
-  } else if (DEVICES[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
-    uiDrawBleRemote(DEVICES[selectedDevice], bleIsConnected(), bleTypeMode, statusText, batteryPct);
+  const WifiState wifiState = wifiManager.getState();
+  if (currentScreen == ScreenState::WIFI_MANUAL) {
+    uiDrawWifiManual(wifiManual, wifiState, batteryPct);
+  } else if (currentScreen == ScreenState::WIFI) {
+    uiDrawWifiScreen(wifiManager.getSnapshot(), batteryPct);
+  } else if (currentScreen == ScreenState::SETTINGS) {
+    uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, soundEnabled);
+  } else if (currentScreen == ScreenState::LAUNCHER) {
+    uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
+                   configSourceLabel(appConfig.source), wifiState);
+  } else if (appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
+    uiDrawBleRemote(appConfig.devices[selectedDevice], bleIsConnected(), bleTypeMode, statusText,
+                    batteryPct, wifiState);
   } else {
-    uiDrawRemote(DEVICES[selectedDevice], statusText, batteryPct);
+    uiDrawRemote(appConfig.devices[selectedDevice], statusText, batteryPct, remotePage, wifiState);
   }
 }
 
@@ -39,116 +123,99 @@ void setStatus(const char* prefix, const char* label) {
   snprintf(statusText, sizeof(statusText), "%s%s", prefix, label);
 }
 
-void transmitCommand(const IrCommand& cmd) {
-  if (cmd.code == 0) {
-    snprintf(statusText, sizeof(statusText), "%s (No Code)", cmd.label);
-    return;
+bool transmitCommand(const IrCommand& cmd, bool useNecRepeat = false,
+                     const char* statusPrefix = "Sent: ") {
+  if (!cmd.hasSignal()) {
+    snprintf(statusText, sizeof(statusText), "%s (No Code)", cmd.label.c_str());
+    playErrorTone();
+    return false;
   }
 
-  switch (cmd.protocol) {
-    case IrProtocol::NEC:
-      irsend.sendNEC(cmd.code, cmd.bits);
-      break;
-    case IrProtocol::SAMSUNG:
-      irsend.sendSAMSUNG(cmd.code, cmd.bits);
-      break;
-    case IrProtocol::SONY:
-      irsend.sendSony(cmd.code, cmd.bits);
-      break;
-    case IrProtocol::LG:
-      irsend.sendLG(cmd.code, cmd.bits);
-      break;
-    case IrProtocol::RAW:
-      // Placeholder: add raw timing buffer support when a RAW device is added.
-      snprintf(statusText, sizeof(statusText), "%s (No Code)", cmd.label);
-      return;
+  if (cmd.protocol == IrProtocol::NEC && useNecRepeat) {
+    irsend.sendGeneric(kNecHdrMark, kNecRptSpace, 0, 0, 0, 0, kNecBitMark, kNecMinGap, 0, 0, 0, 38,
+                       true, 0, 33);
+  } else {
+    switch (cmd.protocol) {
+      case IrProtocol::NEC:
+        irsend.sendNEC(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::SAMSUNG:
+        irsend.sendSAMSUNG(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::SONY:
+        irsend.sendSony(cmd.code, cmd.bits, 2);
+        break;
+      case IrProtocol::LG:
+        irsend.sendLG(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::RC5:
+        irsend.sendRC5(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::RC6:
+        irsend.sendRC6(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::RAW:
+        irsend.sendRaw(cmd.rawData.data(), static_cast<uint16_t>(cmd.rawData.size()),
+                       cmd.rawFreqHz);
+        break;
+    }
   }
 
-  setStatus("Sent: ", cmd.label);
+  setStatus(statusPrefix, cmd.label.c_str());
+  playClickTone();
+  return true;
 }
 
-const IrCommand* findCommand(const Device& device, char key) {
-  for (size_t i = 0; i < device.commandCount; ++i) {
-    if (device.commands[i].key == key) {
-      return &device.commands[i];
+bool isRepeatableKey(char key, bool fnHeld, bool isBleType) {
+  if (isBleType) {
+    return fnHeld && (key == ';' || key == '.' || key == ',' || key == '/');
+  }
+  return key == ';' || key == '.' || key == ',' || key == '/' || key == '=' || key == '-' ||
+         key == '+' || key == '_';
+}
+
+const IrCommand* findCommandInList(const std::vector<IrCommand>& list, char key) {
+  for (const auto& cmd : list) {
+    if (cmd.key == key) {
+      return &cmd;
     }
   }
   return nullptr;
 }
 
-const IrCommand* findHybridTvCommand(char key) {
+const IrCommand* findHybridCommand(const Device& device, char key) {
   char normalized = key;
   if (key == '+') {
     normalized = '=';
   } else if (key == '_') {
     normalized = '-';
-  } else if (key == 'M') {
-    normalized = 'm';
-  } else if (key == 'P') {
-    normalized = 'p';
+  } else if (isupper(static_cast<unsigned char>(key))) {
+    normalized = static_cast<char>(tolower(static_cast<unsigned char>(key)));
   }
-  if (normalized != '=' && normalized != '-' && normalized != 'm' && normalized != 'p') {
-    return nullptr;
-  }
-  for (size_t i = 0; i < LG_TV_COMMAND_COUNT; ++i) {
-    if (LG_TV_COMMANDS[i].key == normalized) {
-      return &LG_TV_COMMANDS[i];
-    }
-  }
-  return nullptr;
+  return findCommandInList(device.hybridIrCommands, normalized);
 }
 
-void handleKey(char key, bool fnHeld) {
-  if (currentScreen == ScreenState::LAUNCHER) {
-    if (key == ',') {
-      if (selectedDevice > 0) {
-        --selectedDevice;
-        renderCurrentScreen();
-      }
-    } else if (key == '/') {
-      if (selectedDevice + 1 < DEVICE_COUNT) {
-        ++selectedDevice;
-        renderCurrentScreen();
-      }
-    } else if (key == '\n') {
-      currentScreen = ScreenState::REMOTE;
-      if (DEVICES[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
-        bleInit(batteryPct);
-        bleTypeMode = false;
-        lastBleConnected = bleIsConnected();
-        snprintf(statusText, sizeof(statusText), "%s",
-                 lastBleConnected ? "BLE Connected" : "Pair: cpa-remote");
-      } else {
-        snprintf(statusText, sizeof(statusText), "Ready");
-      }
-      renderCurrentScreen();
-    }
-    return;
-  }
-
-  // Remote screen
-  if (key == '`' || key == 0x1B) {
-    currentScreen = ScreenState::LAUNCHER;
-    renderCurrentScreen();
-    return;
-  }
-
-  const Device& device = DEVICES[selectedDevice];
+bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) {
+  const Device& device = appConfig.devices[selectedDevice];
   if (device.mode == DeviceMode::BLE_KEYBOARD) {
     if (!bleTypeMode) {
-      const IrCommand* tvCmd = findHybridTvCommand(key);
+      const IrCommand* tvCmd = findHybridCommand(device, key);
       if (tvCmd != nullptr) {
-        transmitCommand(*tvCmd);
-        setStatus("IR: ", tvCmd->label);
-        renderCurrentScreen();
-        return;
+        const bool sent = transmitCommand(*tvCmd, useNecRepeat, "IR: ");
+        if (!isRepeat || !sent) {
+          renderCurrentScreen();
+        }
+        return sent;
       }
     }
 
     if (!bleIsConnected()) {
-      snprintf(statusText, sizeof(statusText), "Pair: cpa-remote");
-      renderCurrentScreen();
-      return;
+      if (!isRepeat) {
+        setPairPrompt();
+        playErrorTone();
+        renderCurrentScreen();
+      }
+      return false;
     }
 
     char label[24] = {};
@@ -156,96 +223,461 @@ void handleKey(char key, bool fnHeld) {
                                   : bleSendNavKey(key, label, sizeof(label));
     if (sent) {
       setStatus(bleTypeMode ? "Key: " : "BLE: ", label);
+      playClickTone();
+      if (!isRepeat) {
+        renderCurrentScreen();
+      }
+    }
+    return sent;
+  }
+
+  const IrCommand* cmd = findCommandInList(device.commands, key);
+  if (cmd == nullptr) {
+    return false;
+  }
+  const bool sent = transmitCommand(*cmd, useNecRepeat, "Sent: ");
+  if (!isRepeat || !sent) {
+    renderCurrentScreen();
+  }
+  return sent;
+}
+
+void openSelectedRemote(bool persistToNvs) {
+  keyRepeat.reset();
+  currentScreen = ScreenState::REMOTE;
+  remotePage = 0;
+  if (persistToNvs) {
+    saveLastDevice(appConfig.devices[selectedDevice].name);
+  }
+  if (appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
+    bleInit(batteryPct, appConfig.bleDeviceName.c_str());
+    bleTypeMode = false;
+    lastBleConnected = bleIsConnected();
+    if (lastBleConnected) {
+      snprintf(statusText, sizeof(statusText), "BLE Connected");
+    } else {
+      setPairPrompt();
+    }
+  } else {
+    snprintf(statusText, sizeof(statusText), "Ready");
+  }
+}
+
+void handleKey(char key, bool fnHeld) {
+  if (currentScreen == ScreenState::WIFI) {
+    if (key == '`' || key == 0x1B) {
+      currentScreen = wifiReturnScreen;
+      renderCurrentScreen();
+    } else if (key == 'a' || key == 'A') {
+      wifiManager.startAPMode(true);
+      lastWifiState = wifiManager.getState();
+      renderCurrentScreen();
+    } else if (key == 'r' || key == 'R') {
+      wifiManager.reconnect();
+      lastWifiState = wifiManager.getState();
+      renderCurrentScreen();
+    } else if (key == 'o' || key == 'O') {
+      wifiManager.stopWifi();
+      lastWifiState = wifiManager.getState();
+      renderCurrentScreen();
+    } else if (key == 'x' || key == 'X') {
+      wifiManager.forgetCredentials();
+      lastWifiState = wifiManager.getState();
       renderCurrentScreen();
     }
     return;
   }
 
-  const IrCommand* cmd = findCommand(device, key);
-  if (cmd != nullptr) {
-    transmitCommand(*cmd);
+  if (currentScreen == ScreenState::WIFI_MANUAL) {
+    if (key == '`' || key == 0x1B) {
+      if (wifiManual.step == WifiManualStep::CONNECTING) {
+        wifiManager.cancelManualConnect();
+        lastWifiState = wifiManager.getState();
+      }
+      currentScreen = ScreenState::SETTINGS;
+      renderCurrentScreen();
+      return;
+    }
+
+    if (wifiManual.step == WifiManualStep::WAIT_SSID) {
+      if (key == '\b') {
+        if (!wifiManual.inputBuffer.empty()) {
+          wifiManual.inputBuffer.pop_back();
+          wifiManual.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key == '\n') {
+        if (!wifiManual.inputBuffer.empty()) {
+          wifiManual.ssid = wifiManual.inputBuffer;
+          wifiManual.inputBuffer =
+              (wifiManual.ssid == manualSavedSsid) ? manualTypedPass : std::string();
+          wifiManual.step = WifiManualStep::WAIT_PASSWORD;
+          wifiManual.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key >= 0x20 && key <= 0x7E && wifiManual.inputBuffer.size() < WIFI_SSID_MAX_LEN) {
+        wifiManual.inputBuffer.push_back(key);
+        wifiManual.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (wifiManual.step == WifiManualStep::WAIT_PASSWORD) {
+      if (key == '\b') {
+        if (!wifiManual.inputBuffer.empty()) {
+          wifiManual.inputBuffer.pop_back();
+          wifiManual.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key == '\n') {
+        manualTypedPass = wifiManual.inputBuffer;
+        wifiManual.step = WifiManualStep::CONNECTING;
+        wifiManager.connectManual(wifiManual.ssid.c_str(), manualTypedPass.c_str());
+        wifiManual.inputBuffer.clear();
+        lastWifiState = wifiManager.getState();
+        renderCurrentScreen();
+      } else if (key >= 0x20 && key <= 0x7E && wifiManual.inputBuffer.size() < WIFI_PASS_MAX_LEN) {
+        wifiManual.inputBuffer.push_back(key);
+        wifiManual.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (wifiManual.step == WifiManualStep::FAILED) {
+      if (key == '\n') {
+        wifiManual.inputBuffer = wifiManual.ssid;
+        wifiManual.step = WifiManualStep::WAIT_SSID;
+        wifiManual.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (wifiManual.step == WifiManualStep::SUCCESS) {
+      if (key == '\n') {
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+      }
+    }
+    return;
+  }
+
+  if (currentScreen == ScreenState::SETTINGS) {
+    if (key == '`' || key == 0x1B) {
+      currentScreen = ScreenState::LAUNCHER;
+      renderCurrentScreen();
+    } else if (key == ';') {
+      if (selectedSetting > 0) {
+        --selectedSetting;
+        renderCurrentScreen();
+      }
+    } else if (key == '.') {
+      if (selectedSetting + 1 < SETTINGS_ITEM_COUNT) {
+        ++selectedSetting;
+        renderCurrentScreen();
+      }
+    } else if (key == '\n' || key == ' ') {
+      if (selectedSetting == 0) {
+        if (wifiManager.getState() == WifiState::IDLE) {
+          if (wifiManager.getSnapshot().hasCredentials) {
+            wifiManager.reconnect();
+          } else {
+            wifiManager.startAPMode(true);
+          }
+        } else {
+          wifiManager.stopWifi();
+        }
+        lastWifiState = wifiManager.getState();
+      } else if (selectedSetting == 1) {
+        openManualWifi();
+      } else if (selectedSetting == 2) {
+        wifiManager.startAPMode(true);
+        lastWifiState = wifiManager.getState();
+        wifiReturnScreen = ScreenState::SETTINGS;
+        currentScreen = ScreenState::WIFI;
+      } else if (selectedSetting == 3) {
+        wifiReturnScreen = ScreenState::SETTINGS;
+        currentScreen = ScreenState::WIFI;
+      } else if (selectedSetting == 4) {
+        wifiManager.forgetCredentials();
+        lastWifiState = wifiManager.getState();
+      } else if (selectedSetting == 5) {
+        soundEnabled = !soundEnabled;
+        saveSoundEnabled(soundEnabled);
+        if (soundEnabled) {
+          playClickTone();
+        }
+      }
+      renderCurrentScreen();
+    }
+    return;
+  }
+
+  if (currentScreen == ScreenState::LAUNCHER && (key == 'w' || key == 'W')) {
+    wifiReturnScreen = ScreenState::LAUNCHER;
+    currentScreen = ScreenState::WIFI;
     renderCurrentScreen();
+    return;
+  }
+
+  if (appConfig.devices.empty()) {
+    return;
+  }
+
+  if (currentScreen == ScreenState::LAUNCHER) {
+    if (key == ',') {
+      if (selectedDevice > 0) {
+        --selectedDevice;
+        renderCurrentScreen();
+      }
+    } else if (key == '/') {
+      if (selectedDevice + 1 < appConfig.devices.size()) {
+        ++selectedDevice;
+        renderCurrentScreen();
+      }
+    } else if (key == '\n') {
+      if (appConfig.devices[selectedDevice].mode == DeviceMode::SETTINGS) {
+        selectedSetting = 0;
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+        return;
+      }
+      openSelectedRemote(true);
+      renderCurrentScreen();
+    }
+    return;
+  }
+
+  // Remote screen
+  if (key == '`' || key == 0x1B) {
+    keyRepeat.reset();
+    currentScreen = ScreenState::LAUNCHER;
+    renderCurrentScreen();
+    return;
+  }
+
+  const Device& device = appConfig.devices[selectedDevice];
+  const bool isBleType = device.mode == DeviceMode::BLE_KEYBOARD && bleTypeMode;
+  const bool sent = dispatchRemoteKey(key, fnHeld, false, false);
+  if (sent && isRepeatableKey(key, fnHeld, isBleType)) {
+    const uint32_t now = millis();
+    keyRepeat.active = true;
+    keyRepeat.key = key;
+    keyRepeat.fnHeld = fnHeld;
+    keyRepeat.pressedAtMs = now;
+    keyRepeat.lastRepeatMs = now;
+    keyRepeat.repeating = false;
+    keyRepeat.necRepeatArmed = false;
+  } else {
+    keyRepeat.reset();
   }
 }
 
 }  // namespace
 
 void setup() {
+  Serial.begin(115200);
   auto cfg = M5.config();
   M5Cardputer.begin(cfg, true);
   M5Cardputer.Display.setRotation(SCREEN_ROTATION);
+  M5Cardputer.Speaker.setVolume(AUDIO_VOLUME);
 
+  const AppPrefs prefs = loadAppPrefs();
+  soundEnabled = prefs.soundEnabled;
+
+  appConfig = loadDeviceConfig();
+  Device settingsCard;
+  settingsCard.name = "Settings";
+  settingsCard.subtitle = "Wi-Fi & Device";
+  settingsCard.accentColor = Theme::ACCENT_SETTINGS;
+  settingsCard.mode = DeviceMode::SETTINGS;
+  appConfig.devices.push_back(settingsCard);
   irsend.begin();
   uiInit();
+  wifiManager.begin(configSourceLabel(appConfig.source));
+  lastWifiState = wifiManager.getState();
 
   batteryPct = M5Cardputer.Power.getBatteryLevel();
   lastBatteryPollMs = millis();
+
+  const StartupSelection startup =
+      resolveStartupDevice(appConfig.devices, prefs.lastDevice, appConfig.defaultDevice);
+  selectedDevice = startup.deviceIndex;
+  if (startup.openRemote) {
+    openSelectedRemote(false);
+  }
 
   renderCurrentScreen();
 }
 
 void loop() {
   M5Cardputer.update();
+  wifiManager.update();
 
+  const WifiState currentWifiState = wifiManager.getState();
   const uint32_t now = millis();
+  if (currentWifiState != lastWifiState) {
+    lastWifiState = currentWifiState;
+    if (currentScreen == ScreenState::WIFI_MANUAL &&
+        wifiManual.step == WifiManualStep::CONNECTING) {
+      if (currentWifiState == WifiState::CONNECTED) {
+        wifiManual.step = WifiManualStep::SUCCESS;
+        wifiManual.ip = wifiManager.getSnapshot().ip;
+      } else if (currentWifiState == WifiState::DISCONNECTED) {
+        wifiManual.step = WifiManualStep::FAILED;
+      }
+    }
+    renderCurrentScreen();
+  }
+
+  if (currentScreen == ScreenState::WIFI_MANUAL &&
+      (wifiManual.step == WifiManualStep::WAIT_SSID ||
+       wifiManual.step == WifiManualStep::WAIT_PASSWORD) &&
+      now - lastCursorBlinkMs >= CURSOR_BLINK_INTERVAL_MS) {
+    lastCursorBlinkMs = now;
+    wifiManual.cursorVisible = !wifiManual.cursorVisible;
+    renderCurrentScreen();
+  }
+
   if (now - lastBatteryPollMs >= BATTERY_POLL_INTERVAL_MS) {
     lastBatteryPollMs = now;
     const int latestPct = M5Cardputer.Power.getBatteryLevel();
-    if (latestPct != batteryPct) {
+    const bool batteryChanged = latestPct != batteryPct;
+    const bool refreshWifiRssi =
+        currentScreen == ScreenState::WIFI && currentWifiState == WifiState::CONNECTED;
+    if (batteryChanged) {
       batteryPct = latestPct;
       if (bleIsStarted()) {
         bleSetBatteryLevel(batteryPct);
       }
+    }
+    if (batteryChanged || refreshWifiRssi) {
       renderCurrentScreen();
     }
   }
 
-  if (currentScreen == ScreenState::REMOTE &&
-      DEVICES[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
+  if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty() &&
+      appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
     const bool connected = bleIsConnected();
     if (connected != lastBleConnected) {
       lastBleConnected = connected;
-      snprintf(statusText, sizeof(statusText), "%s",
-               connected ? "BLE Connected" : "Pair: cpa-remote");
+      if (connected) {
+        snprintf(statusText, sizeof(statusText), "BLE Connected");
+      } else {
+        keyRepeat.reset();
+        setPairPrompt();
+      }
       renderCurrentScreen();
     }
   }
 
-  if (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed()) {
-    const auto status = M5Cardputer.Keyboard.keysState();
+  if (M5Cardputer.Keyboard.isChange()) {
+    if (!M5Cardputer.Keyboard.isPressed()) {
+      keyRepeat.reset();
+    } else {
+      keyRepeat.reset();
+      const auto status = M5Cardputer.Keyboard.keysState();
 
-    if (currentScreen == ScreenState::REMOTE &&
-        DEVICES[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
-      if (status.tab) {
-        bleTypeMode = !bleTypeMode;
-        snprintf(statusText, sizeof(statusText), "%s",
-                 bleIsConnected() ? (bleTypeMode ? "Type mode" : "Nav mode") : "Pair: cpa-remote");
-        renderCurrentScreen();
-        delay(10);
-        return;
+      if (currentScreen == ScreenState::WIFI_MANUAL) {
+        if (status.tab && wifiManual.step == WifiManualStep::WAIT_PASSWORD) {
+          wifiManual.maskPassword = !wifiManual.maskPassword;
+          renderCurrentScreen();
+          delay(wifiManager.isActiveServer() ? 2 : 10);
+          return;
+        }
+        if (status.fn && status.del &&
+            (wifiManual.step == WifiManualStep::WAIT_SSID ||
+             wifiManual.step == WifiManualStep::WAIT_PASSWORD)) {
+          wifiManual.inputBuffer.clear();
+          wifiManual.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+          delay(wifiManager.isActiveServer() ? 2 : 10);
+          return;
+        }
       }
-      if (status.opt && status.del) {
-        bleClearBonds();
-        lastBleConnected = false;
-        snprintf(statusText, sizeof(statusText), "Bonds cleared");
-        renderCurrentScreen();
-        delay(10);
-        return;
-      }
-    }
 
-    // Note: M5Cardputer puts ' ' into status.word in addition to setting status.space,
-    // so only dispatch printable keys (including space) via status.word to avoid double-fire.
-    if (status.enter) {
-      handleKey('\n', status.fn);
-    }
-    if (status.del) {
-      handleKey('\b', status.fn);
-    }
-    for (char c : status.word) {
-      handleKey(c, status.fn);
+      if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty()) {
+        const Device& activeDevice = appConfig.devices[selectedDevice];
+        if (activeDevice.mode == DeviceMode::BLE_KEYBOARD) {
+          if (status.tab) {
+            bleTypeMode = !bleTypeMode;
+            if (bleIsConnected()) {
+              snprintf(statusText, sizeof(statusText), "%s",
+                       bleTypeMode ? "Type mode" : "Nav mode");
+            } else {
+              setPairPrompt();
+            }
+            renderCurrentScreen();
+            delay(10);
+            return;
+          }
+          if (status.opt && status.del) {
+            bleClearBonds();
+            lastBleConnected = false;
+            snprintf(statusText, sizeof(statusText), "Bonds cleared");
+            renderCurrentScreen();
+            delay(10);
+            return;
+          }
+        } else if (status.tab && activeDevice.commands.size() > COMMANDS_PER_PAGE) {
+          const size_t totalPages =
+              (activeDevice.commands.size() + COMMANDS_PER_PAGE - 1) / COMMANDS_PER_PAGE;
+          remotePage = (remotePage + 1) % totalPages;
+          renderCurrentScreen();
+          delay(10);
+          return;
+        }
+      }
+
+      // Note: M5Cardputer puts ' ' into status.word in addition to setting status.space,
+      // so only dispatch printable keys (including space) via status.word to avoid double-fire.
+      if (status.enter) {
+        handleKey('\n', status.fn);
+      }
+      if (status.del) {
+        handleKey('\b', status.fn);
+      }
+      for (char c : status.word) {
+        handleKey(c, status.fn);
+      }
     }
   }
 
-  delay(10);
+  if (keyRepeat.active) {
+    if (currentScreen != ScreenState::REMOTE || appConfig.devices.empty() ||
+        !M5Cardputer.Keyboard.isPressed()) {
+      keyRepeat.reset();
+    } else {
+      const auto status = M5Cardputer.Keyboard.keysState();
+      bool stillHeld = false;
+      for (char c : status.word) {
+        if (c == keyRepeat.key) {
+          stillHeld = true;
+          break;
+        }
+      }
+      const bool isBleType =
+          appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD && bleTypeMode;
+      if (!stillHeld || (isBleType && status.fn != keyRepeat.fnHeld)) {
+        keyRepeat.reset();
+      } else if (!keyRepeat.repeating) {
+        if (now - keyRepeat.pressedAtMs >= KEY_REPEAT_DELAY_MS) {
+          keyRepeat.repeating = true;
+          keyRepeat.lastRepeatMs = now;
+          if (dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, false)) {
+            keyRepeat.necRepeatArmed = true;
+          } else {
+            keyRepeat.reset();
+          }
+        }
+      } else if (now - keyRepeat.lastRepeatMs >= KEY_REPEAT_INTERVAL_MS) {
+        keyRepeat.lastRepeatMs = now;
+        if (!dispatchRemoteKey(keyRepeat.key, keyRepeat.fnHeld, true, keyRepeat.necRepeatArmed)) {
+          keyRepeat.reset();
+        }
+      }
+    }
+  }
+
+  delay(wifiManager.isActiveServer() ? 2 : 10);
 }

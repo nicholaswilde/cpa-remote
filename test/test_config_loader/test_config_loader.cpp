@@ -1,0 +1,457 @@
+#include <unity.h>
+
+#include <string>
+#include <vector>
+
+#include "config.h"
+#include "config_loader.h"
+#include "devices.h"
+
+namespace {
+
+const IrCommand* findCmdByLabel(const Device& dev, const char* label) {
+  for (const auto& cmd : dev.commands) {
+    if (cmd.label == label) {
+      return &cmd;
+    }
+  }
+  return nullptr;
+}
+
+const IrCommand* findCmdByKey(const Device& dev, char key) {
+  for (const auto& cmd : dev.commands) {
+    if (cmd.key == key) {
+      return &cmd;
+    }
+  }
+  return nullptr;
+}
+
+void test_json_full_config_and_hybrid_ref() {
+  static constexpr const char* kJson = R"json({
+    "ble_name": "living-room-remote",
+    "default_device": "BLE Remote",
+    "include_defaults": false,
+    "devices": [
+      {
+        "name": "Multi IR",
+        "subtitle": "All protocols",
+        "mode": "ir",
+        "accent": "green",
+        "commands": [
+          { "key": "enter", "label": "NEC", "protocol": "NEC", "code": "0x20DF10EF", "bits": 32 },
+          { "key": "space", "label": "SAM", "protocol": "SAMSUNG", "code": 3772793023, "bits": 32 },
+          { "key": "del", "label": "SONY", "protocol": "SONY", "code": "0xA90", "bits": 12 },
+          { "key": "l", "label": "LG", "protocol": "LG", "code": "0x20DF10E" },
+          { "key": "5", "label": "RC5", "protocol": "RC5", "code": "0x00C" },
+          { "key": "6", "label": "RC6", "protocol": "RC6", "code": "0x800F040C" },
+          { "key": "r", "label": "RAW", "protocol": "RAW", "freq": 38000, "raw": [9000, 4500, 560] },
+          { "key": "`", "label": "BACKTICK", "protocol": "NEC", "code": "0x1" }
+        ]
+      },
+      {
+        "name": "BLE Remote",
+        "mode": "ble",
+        "hybrid_ir": "Multi IR"
+      },
+      {
+        "name": "Inline BLE",
+        "mode": "ble",
+        "hybrid_ir": [
+          { "key": "=", "label": "VOL+", "protocol": "NEC", "code": "0x20DF40BF", "bits": 32 }
+        ]
+      }
+    ]
+  })json";
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kJson, &cfg));
+  TEST_ASSERT_EQUAL_STRING("living-room-remote", cfg.bleDeviceName.c_str());
+  TEST_ASSERT_EQUAL_STRING("BLE Remote", cfg.defaultDevice.c_str());
+  TEST_ASSERT_EQUAL_UINT(3, cfg.devices.size());
+
+  const Device& multi = cfg.devices[0];
+  TEST_ASSERT_EQUAL_UINT16(Catppuccin::Mocha::green, multi.accentColor);
+  // Backtick key must be rejected.
+  TEST_ASSERT_EQUAL_UINT(7, multi.commands.size());
+  TEST_ASSERT_NULL(findCmdByLabel(multi, "BACKTICK"));
+
+  const IrCommand* nec = findCmdByLabel(multi, "NEC");
+  TEST_ASSERT_NOT_NULL(nec);
+  TEST_ASSERT_EQUAL('\n', nec->key);
+  TEST_ASSERT_EQUAL(IrProtocol::NEC, nec->protocol);
+  TEST_ASSERT_EQUAL_UINT64(0x20DF10EFULL, nec->code);
+  TEST_ASSERT_EQUAL_UINT16(32, nec->bits);
+
+  const IrCommand* sam = findCmdByLabel(multi, "SAM");
+  TEST_ASSERT_NOT_NULL(sam);
+  TEST_ASSERT_EQUAL(' ', sam->key);
+  TEST_ASSERT_EQUAL(IrProtocol::SAMSUNG, sam->protocol);
+  TEST_ASSERT_EQUAL_UINT64(3772793023ULL, sam->code);
+
+  const IrCommand* sony = findCmdByLabel(multi, "SONY");
+  TEST_ASSERT_NOT_NULL(sony);
+  TEST_ASSERT_EQUAL('\b', sony->key);
+  TEST_ASSERT_EQUAL(IrProtocol::SONY, sony->protocol);
+  TEST_ASSERT_EQUAL_UINT16(12, sony->bits);
+
+  const IrCommand* lg = findCmdByLabel(multi, "LG");
+  TEST_ASSERT_NOT_NULL(lg);
+  TEST_ASSERT_EQUAL(IrProtocol::LG, lg->protocol);
+  TEST_ASSERT_EQUAL_UINT16(28, lg->bits);
+
+  const IrCommand* rc5 = findCmdByLabel(multi, "RC5");
+  TEST_ASSERT_NOT_NULL(rc5);
+  TEST_ASSERT_EQUAL(IrProtocol::RC5, rc5->protocol);
+  TEST_ASSERT_EQUAL_UINT16(12, rc5->bits);
+
+  const IrCommand* rc6 = findCmdByLabel(multi, "RC6");
+  TEST_ASSERT_NOT_NULL(rc6);
+  TEST_ASSERT_EQUAL(IrProtocol::RC6, rc6->protocol);
+  TEST_ASSERT_EQUAL_UINT16(20, rc6->bits);
+
+  const IrCommand* raw = findCmdByLabel(multi, "RAW");
+  TEST_ASSERT_NOT_NULL(raw);
+  TEST_ASSERT_EQUAL(IrProtocol::RAW, raw->protocol);
+  TEST_ASSERT_EQUAL_UINT16(38000, raw->rawFreqHz);
+  TEST_ASSERT_EQUAL_UINT(3, raw->rawData.size());
+  TEST_ASSERT_EQUAL_UINT16(9000, raw->rawData[0]);
+  TEST_ASSERT_EQUAL_UINT16(4500, raw->rawData[1]);
+  TEST_ASSERT_EQUAL_UINT16(560, raw->rawData[2]);
+  TEST_ASSERT_TRUE(raw->hasSignal());
+
+  // Hybrid string reference copies commands from Multi IR.
+  const Device& bleRef = cfg.devices[1];
+  TEST_ASSERT_EQUAL(DeviceMode::BLE_KEYBOARD, bleRef.mode);
+  TEST_ASSERT_EQUAL_UINT(7, bleRef.hybridIrCommands.size());
+
+  // Inline hybrid_ir array parses directly.
+  const Device& bleInline = cfg.devices[2];
+  TEST_ASSERT_EQUAL_UINT(1, bleInline.hybridIrCommands.size());
+  TEST_ASSERT_EQUAL('=', bleInline.hybridIrCommands[0].key);
+  TEST_ASSERT_EQUAL_UINT64(0x20DF40BFULL, bleInline.hybridIrCommands[0].code);
+}
+
+void test_json_include_defaults_merges_without_duplicates() {
+  static constexpr const char* kOnlyDefault = R"json({
+    "default_device": "LG TV"
+  })json";
+
+  LoadedConfig cfg1;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kOnlyDefault, &cfg1));
+  TEST_ASSERT_EQUAL_STRING("LG TV", cfg1.defaultDevice.c_str());
+  TEST_ASSERT_EQUAL_UINT(3, cfg1.devices.size());
+
+  static constexpr const char* kPartialMerge = R"json({
+    "include_defaults": true,
+    "devices": [
+      {
+        "name": "lg tv",
+        "mode": "ir",
+        "commands": [
+          { "key": "p", "label": "CUSTOM_PWR", "protocol": "NEC", "code": "0x11223344", "bits": 32 }
+        ]
+      }
+    ]
+  })json";
+
+  LoadedConfig cfg2;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kPartialMerge, &cfg2));
+  TEST_ASSERT_EQUAL_UINT(3, cfg2.devices.size());
+  TEST_ASSERT_EQUAL_STRING("lg tv", cfg2.devices[0].name.c_str());
+  TEST_ASSERT_EQUAL_STRING("CUSTOM_PWR", cfg2.devices[0].commands[0].label.c_str());
+}
+
+void test_json_malformed_and_invalid_protocol() {
+  LoadedConfig cfg;
+  TEST_ASSERT_FALSE(parseConfigJsonText(nullptr, &cfg));
+  TEST_ASSERT_FALSE(parseConfigJsonText("{bad json", &cfg));
+
+  static constexpr const char* kUnknownProto = R"json({
+    "include_defaults": false,
+    "devices": [
+      {
+        "name": "Test",
+        "mode": "ir",
+        "commands": [
+          { "key": "a", "label": "BAD", "protocol": "UNKNOWN_PROTO", "code": "0x1234" },
+          { "key": "b", "label": "GOOD", "protocol": "NEC", "code": "0x20DF10EF" }
+        ]
+      }
+    ]
+  })json";
+
+  TEST_ASSERT_TRUE(parseConfigJsonText(kUnknownProto, &cfg));
+  TEST_ASSERT_EQUAL_UINT(1, cfg.devices[0].commands.size());
+  TEST_ASSERT_EQUAL_STRING("GOOD", cfg.devices[0].commands[0].label.c_str());
+}
+
+void test_flipper_ir_lg_tv_nec_and_key_overrides() {
+  static constexpr const char* kLgIr =
+      "Filetype: IR signals file\n"
+      "Version: 1\n"
+      "#\n"
+      "name: Power\n"
+      "key: p\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 08 00 00 00\n"
+      "name: Vol_up\n"
+      "key: =\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 02 00 00 00\n"
+      "name: Vol_dn\n"
+      "key: -\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 03 00 00 00\n"
+      "name: Mute\n"
+      "key: m\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 09 00 00 00\n"
+      "name: Input\n"
+      "key: i\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 0B 00 00 00\n";
+
+  Device dev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(kLgIr, "/remotes/lg_tv.ir", &dev));
+  TEST_ASSERT_EQUAL_STRING("lg tv", dev.name.c_str());
+  TEST_ASSERT_EQUAL(DeviceMode::IR, dev.mode);
+  TEST_ASSERT_EQUAL_UINT(5, dev.commands.size());
+
+  const IrCommand* pwr = findCmdByKey(dev, 'p');
+  TEST_ASSERT_NOT_NULL(pwr);
+  TEST_ASSERT_EQUAL_UINT64(0x20DF10EFULL, pwr->code);
+
+  const IrCommand* volUp = findCmdByKey(dev, '=');
+  TEST_ASSERT_NOT_NULL(volUp);
+  TEST_ASSERT_EQUAL_UINT64(0x20DF40BFULL, volUp->code);
+
+  const IrCommand* volDn = findCmdByKey(dev, '-');
+  TEST_ASSERT_NOT_NULL(volDn);
+  TEST_ASSERT_EQUAL_UINT64(0x20DFC03FULL, volDn->code);
+
+  const IrCommand* mute = findCmdByKey(dev, 'm');
+  TEST_ASSERT_NOT_NULL(mute);
+  TEST_ASSERT_EQUAL_UINT64(0x20DF906FULL, mute->code);
+
+  const IrCommand* input = findCmdByKey(dev, 'i');
+  TEST_ASSERT_NOT_NULL(input);
+  TEST_ASSERT_EQUAL_UINT64(0x20DFD02FULL, input->code);
+}
+
+void test_flipper_ir_all_protocols() {
+  static constexpr const char* kAllIr =
+      "Filetype: IR library file\r\n"
+      "Version: 1\r\n"
+      "name: NECextCmd\r\n"
+      "type: parsed\r\n"
+      "protocol: NECext\r\n"
+      "address: 04 01 00 00\r\n"
+      "command: 08 02 00 00\r\n"
+      "name: SamCmd\r\n"
+      "type: parsed\r\n"
+      "protocol: Samsung32\r\n"
+      "address: 07 00 00 00\r\n"
+      "command: 02 00 00 00\r\n"
+      "name: Sirc12\r\n"
+      "type: parsed\r\n"
+      "protocol: SIRC\r\n"
+      "address: 01 00 00 00\r\n"
+      "command: 15 00 00 00\r\n"
+      "name: Sirc15\r\n"
+      "type: parsed\r\n"
+      "protocol: SIRC15\r\n"
+      "address: 90 00 00 00\r\n"
+      "command: 15 00 00 00\r\n"
+      "name: Sirc20\r\n"
+      "type: parsed\r\n"
+      "protocol: SIRC20\r\n"
+      "address: 3A 01 00 00\r\n"
+      "command: 15 00 00 00\r\n"
+      "name: Rc5Cmd\r\n"
+      "type: parsed\r\n"
+      "protocol: RC5\r\n"
+      "address: 00 00 00 00\r\n"
+      "command: 0C 00 00 00\r\n"
+      "name: Rc5xCmd\r\n"
+      "type: parsed\r\n"
+      "protocol: RC5X\r\n"
+      "address: 01 00 00 00\r\n"
+      "command: 45 00 00 00\r\n"
+      "name: Rc6Cmd\r\n"
+      "type: parsed\r\n"
+      "protocol: RC6\r\n"
+      "address: 04 00 00 00\r\n"
+      "command: 0C 00 00 00\r\n";
+
+  Device dev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(kAllIr, "/remotes/all.ir", &dev));
+  TEST_ASSERT_EQUAL_UINT(8, dev.commands.size());
+
+  const IrCommand* necext = findCmdByLabel(dev, "NECextCmd");
+  TEST_ASSERT_NOT_NULL(necext);
+  TEST_ASSERT_EQUAL(IrProtocol::NEC, necext->protocol);
+  TEST_ASSERT_EQUAL_UINT16(32, necext->bits);
+  TEST_ASSERT_EQUAL_UINT64(0x20801040ULL, necext->code);
+
+  const IrCommand* sam = findCmdByLabel(dev, "SamCmd");
+  TEST_ASSERT_NOT_NULL(sam);
+  TEST_ASSERT_EQUAL(IrProtocol::SAMSUNG, sam->protocol);
+  TEST_ASSERT_EQUAL_UINT16(32, sam->bits);
+  TEST_ASSERT_EQUAL_UINT64(0xE0E040BFULL, sam->code);
+
+  const IrCommand* sirc12 = findCmdByLabel(dev, "Sirc12");
+  TEST_ASSERT_NOT_NULL(sirc12);
+  TEST_ASSERT_EQUAL(IrProtocol::SONY, sirc12->protocol);
+  TEST_ASSERT_EQUAL_UINT16(12, sirc12->bits);
+  TEST_ASSERT_EQUAL_UINT64(0xA90ULL, sirc12->code);
+
+  const IrCommand* sirc15 = findCmdByLabel(dev, "Sirc15");
+  TEST_ASSERT_NOT_NULL(sirc15);
+  TEST_ASSERT_EQUAL(IrProtocol::SONY, sirc15->protocol);
+  TEST_ASSERT_EQUAL_UINT16(15, sirc15->bits);
+  TEST_ASSERT_EQUAL_UINT64(0x5409ULL, sirc15->code);
+
+  const IrCommand* sirc20 = findCmdByLabel(dev, "Sirc20");
+  TEST_ASSERT_NOT_NULL(sirc20);
+  TEST_ASSERT_EQUAL(IrProtocol::SONY, sirc20->protocol);
+  TEST_ASSERT_EQUAL_UINT16(20, sirc20->bits);
+  TEST_ASSERT_EQUAL_UINT64(0xA8B90ULL, sirc20->code);
+
+  const IrCommand* rc5 = findCmdByLabel(dev, "Rc5Cmd");
+  TEST_ASSERT_NOT_NULL(rc5);
+  TEST_ASSERT_EQUAL(IrProtocol::RC5, rc5->protocol);
+  TEST_ASSERT_EQUAL_UINT16(12, rc5->bits);
+  TEST_ASSERT_EQUAL_UINT64(0x00CULL, rc5->code);
+
+  const IrCommand* rc5x = findCmdByLabel(dev, "Rc5xCmd");
+  TEST_ASSERT_NOT_NULL(rc5x);
+  TEST_ASSERT_EQUAL(IrProtocol::RC5, rc5x->protocol);
+  TEST_ASSERT_EQUAL_UINT16(13, rc5x->bits);
+  TEST_ASSERT_EQUAL_UINT64(0x1045ULL, rc5x->code);
+
+  const IrCommand* rc6 = findCmdByLabel(dev, "Rc6Cmd");
+  TEST_ASSERT_NOT_NULL(rc6);
+  TEST_ASSERT_EQUAL(IrProtocol::RC6, rc6->protocol);
+  TEST_ASSERT_EQUAL_UINT16(20, rc6->bits);
+  TEST_ASSERT_EQUAL_UINT64(0x040CULL, rc6->code);
+}
+
+void test_flipper_ir_raw_and_errors() {
+  static constexpr const char* kRawIr =
+      "Filetype: IR signals file\n"
+      "Version: 1\n"
+      "name: RawValid\n"
+      "type: raw\n"
+      "frequency: 40000\n"
+      "duty_cycle: 0.330000\n"
+      "data: 9000 4500 560 1690\n"
+      "name: RawBadFreq\n"
+      "type: raw\n"
+      "frequency: 500\n"
+      "data: 1000 500\n"
+      "name: RawEmpty\n"
+      "type: raw\n"
+      "frequency: 38000\n"
+      "data: \n";
+
+  Device dev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(kRawIr, "/remotes/raw_test.ir", &dev));
+  TEST_ASSERT_EQUAL_UINT(2, dev.commands.size());
+  TEST_ASSERT_EQUAL_UINT16(40000, dev.commands[0].rawFreqHz);
+  TEST_ASSERT_EQUAL_UINT(4, dev.commands[0].rawData.size());
+  TEST_ASSERT_EQUAL_UINT16(38000, dev.commands[1].rawFreqHz);
+  TEST_ASSERT_EQUAL_UINT(2, dev.commands[1].rawData.size());
+
+  TEST_ASSERT_FALSE(parseFlipperIrText("Filetype: Wrong\nVersion: 1\n", "/x.ir", &dev));
+  TEST_ASSERT_FALSE(parseFlipperIrText("Filetype: IR signals file\nVersion: 2\n", "/x.ir", &dev));
+  TEST_ASSERT_FALSE(parseFlipperIrText("Filetype: IR signals file\nVersion: 1\n", "/x.ir", &dev));
+}
+
+void test_flipper_ir_key_override_reserves_before_auto() {
+  static constexpr const char* kCollideIr =
+      "Filetype: IR signals file\n"
+      "Version: 1\n"
+      "name: Power\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 08 00 00 00\n"
+      "name: CustomP\n"
+      "key: p\n"
+      "type: parsed\n"
+      "protocol: NEC\n"
+      "address: 04 00 00 00\n"
+      "command: 09 00 00 00\n";
+
+  Device dev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(kCollideIr, "/remotes/collide.ir", &dev));
+  TEST_ASSERT_EQUAL_UINT(2, dev.commands.size());
+
+  const IrCommand* power = findCmdByLabel(dev, "Power");
+  const IrCommand* custom = findCmdByLabel(dev, "CustomP");
+  TEST_ASSERT_NOT_NULL(power);
+  TEST_ASSERT_NOT_NULL(custom);
+  TEST_ASSERT_EQUAL('p', custom->key);
+  TEST_ASSERT_NOT_EQUAL('p', power->key);
+  TEST_ASSERT_NOT_EQUAL(0, power->key);
+}
+
+void test_startup_device_resolution() {
+  std::vector<Device> devices = buildDefaultDevices();
+  Device settings;
+  settings.name = "Settings";
+  settings.mode = DeviceMode::SETTINGS;
+  devices.push_back(settings);
+
+  TEST_ASSERT_EQUAL_INT(2, findDeviceIndexByName(devices, "lg tv"));
+  TEST_ASSERT_EQUAL_INT(-1, findDeviceIndexByName(devices, "Settings"));
+  TEST_ASSERT_EQUAL_INT(-1, findDeviceIndexByName(devices, "Missing"));
+
+  // NVS overrides JSON default_device.
+  StartupSelection s1 = resolveStartupDevice(devices, "LG TV", "BLE Remote");
+  TEST_ASSERT_TRUE(s1.openRemote);
+  TEST_ASSERT_EQUAL_UINT(2, s1.deviceIndex);
+
+  // Missing NVS device falls back to JSON default_device.
+  StartupSelection s2 = resolveStartupDevice(devices, "Old Removed TV", "BLE Remote");
+  TEST_ASSERT_TRUE(s2.openRemote);
+  TEST_ASSERT_EQUAL_UINT(1, s2.deviceIndex);
+
+  // Settings card is ignored, falling back to launcher index 0.
+  StartupSelection s3 = resolveStartupDevice(devices, "Settings", "Settings");
+  TEST_ASSERT_FALSE(s3.openRemote);
+  TEST_ASSERT_EQUAL_UINT(0, s3.deviceIndex);
+
+  // Empty values return launcher index 0.
+  StartupSelection s4 = resolveStartupDevice(devices, "", "");
+  TEST_ASSERT_FALSE(s4.openRemote);
+  TEST_ASSERT_EQUAL_UINT(0, s4.deviceIndex);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  (void)argc;
+  (void)argv;
+  UNITY_BEGIN();
+  RUN_TEST(test_json_full_config_and_hybrid_ref);
+  RUN_TEST(test_json_include_defaults_merges_without_duplicates);
+  RUN_TEST(test_json_malformed_and_invalid_protocol);
+  RUN_TEST(test_flipper_ir_lg_tv_nec_and_key_overrides);
+  RUN_TEST(test_flipper_ir_all_protocols);
+  RUN_TEST(test_flipper_ir_raw_and_errors);
+  RUN_TEST(test_flipper_ir_key_override_reserves_before_auto);
+  RUN_TEST(test_startup_device_resolution);
+  return UNITY_END();
+}

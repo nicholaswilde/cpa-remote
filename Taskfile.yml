@@ -19,6 +19,11 @@ tasks:
     cmds:
       - '{{.PIO}} run -e {{.PIO_ENV}} --target upload'
 
+  uploadfs:
+    desc: Upload LittleFS data/ directory to Cardputer-Adv
+    cmds:
+      - '{{.PIO}} run -e {{.PIO_ENV}} --target uploadfs'
+
   monitor:
     desc: Start serial monitor
     cmds:
@@ -55,6 +60,22 @@ tasks:
     desc: Run PlatformIO static analysis
     cmds:
       - '{{.PIO}} check -e {{.PIO_ENV}}'
+
+  test:py:
+    desc: Run Python unit tests for scripts/ir_to_json.py
+    cmds:
+      - uv run --with pytest python3 -m pytest tests/
+
+  test:native:
+    desc: Run native C++ unit tests for config_loader
+    cmds:
+      - '{{.PIO}} test -e native'
+
+  test:
+    desc: Run all unit tests (Python + native C++)
+    cmds:
+      - task: test:py
+      - task: test:native
 
   default:
     cmds:

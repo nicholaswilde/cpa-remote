@@ -43,12 +43,15 @@ bool sendMediaWithLabel(const MediaKeyReport key, const char* label, char* label
 
 }  // namespace
 
-void bleInit(int batteryPct) {
+void bleInit(int batteryPct, const char* deviceName) {
   if (started) {
     bleSetBatteryLevel(batteryPct);
     return;
   }
 
+  if (deviceName != nullptr && deviceName[0] != '\0') {
+    bleKeyboard.setName(deviceName);
+  }
   bleKeyboard.setBatteryLevel(clampBattery(batteryPct));
   bleKeyboard.begin();
   // Bonding + Secure Connections (Just Works) required by Apple TV / tvOS.

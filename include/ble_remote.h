@@ -2,7 +2,7 @@
 
 #include <stddef.h>
 
-void bleInit(int batteryPct);
+void bleInit(int batteryPct, const char* deviceName = nullptr);
 bool bleIsStarted();
 bool bleIsConnected();
 void bleSetBatteryLevel(int batteryPct);

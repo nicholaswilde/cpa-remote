@@ -6,6 +6,7 @@ Hardware, firmware, and commit invariants for M5Stack Cardputer-Adv IR remote.
 
 - Board: `m5stack-stamps3` (ESP32-S3), `espressif32@6.9.0`, Arduino framework.
 - IR emitter: GPIO `44` (38 kHz) via `crankyoldgit/IRremoteESP8266` (`IRsend.h`).
+- microSD SPI: `SCK=40, MISO=39, MOSI=14, CS=12`; Arduino-ESP32 compiles with `-fno-exceptions` (no `try`/`catch`/`throw`/`std::stoul`).
 - Display: `240x135`, rotation `0` (`M5GFX@0.3.x` applies `offset_rotation = 1`), single 16-bit `M5Canvas` sprite pushed with `pushSprite(0, 0)`.
 
 ## Keyboard (`M5Cardputer@1.1.1`)

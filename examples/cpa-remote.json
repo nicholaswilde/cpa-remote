@@ -1,0 +1,42 @@
+{
+  "ble_name": "cpa-remote",
+  "default_device": "BLE Remote",
+  "include_defaults": false,
+  "devices": [
+    {
+      "name": "Apple TV",
+      "subtitle": "IR · NEC 0xC5",
+      "mode": "ir",
+      "accent": "blue",
+      "commands": [
+        { "key": ";", "label": "UP", "protocol": "NEC", "code": "0x77E150C5", "bits": 32 },
+        { "key": ".", "label": "DOWN", "protocol": "NEC", "code": "0x77E130C5", "bits": 32 },
+        { "key": ",", "label": "LEFT", "protocol": "NEC", "code": "0x77E190C5", "bits": 32 },
+        { "key": "/", "label": "RIGHT", "protocol": "NEC", "code": "0x77E160C5", "bits": 32 },
+        { "key": "enter", "label": "OK", "protocol": "NEC", "code": "0x77E13AC5", "bits": 32 },
+        { "key": "space", "label": "PLAY/PAUSE", "protocol": "NEC", "code": "0x77E1FAC5", "bits": 32 },
+        { "key": "del", "label": "MENU", "protocol": "NEC", "code": "0x77E1C0C5", "bits": 32 }
+      ]
+    },
+    {
+      "name": "BLE Remote",
+      "subtitle": "BLE + LG IR",
+      "mode": "ble",
+      "accent": "teal",
+      "hybrid_ir": "LG TV"
+    },
+    {
+      "name": "LG TV",
+      "subtitle": "IR · NEC",
+      "mode": "ir",
+      "accent": "mauve",
+      "commands": [
+        { "key": "p", "label": "POWER", "protocol": "NEC", "code": "0x20DF10EF", "bits": 32 },
+        { "key": "=", "label": "VOL+", "protocol": "NEC", "code": "0x20DF40BF", "bits": 32 },
+        { "key": "-", "label": "VOL-", "protocol": "NEC", "code": "0x20DFC03F", "bits": 32 },
+        { "key": "m", "label": "MUTE", "protocol": "NEC", "code": "0x20DF906F", "bits": 32 },
+        { "key": "i", "label": "INPUT", "protocol": "NEC", "code": "0x20DFD02F", "bits": 32 }
+      ]
+    }
+  ]
+}

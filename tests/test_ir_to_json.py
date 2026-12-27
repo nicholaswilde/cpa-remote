@@ -1,0 +1,193 @@
+"""Unit tests for scripts/ir_to_json.py."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import ir_to_json  # noqa: E402
+
+
+def test_rev_byte_and_rev_bits() -> None:
+    assert ir_to_json.rev_byte(0x04) == 0x20
+    assert ir_to_json.rev_byte(0x08) == 0x10
+    assert ir_to_json.rev_byte(0x00) == 0x00
+    assert ir_to_json.rev_byte(0xFF) == 0xFF
+    assert ir_to_json.rev_bits(0x01, 12) == 0x800
+    assert ir_to_json.rev_bits(0x0095, 12) == 0xA90
+
+
+def test_parse_flipper_bytes() -> None:
+    assert ir_to_json.parse_flipper_bytes("04 00 00 00") == [0x04, 0x00, 0x00, 0x00]
+    assert ir_to_json.parse_flipper_bytes(" 0a ff 1B 00 ") == [0x0A, 0xFF, 0x1B, 0x00]
+    assert ir_to_json.parse_flipper_bytes("04 00 00") is None
+    assert ir_to_json.parse_flipper_bytes("ZZ 00 00 00") is None
+    assert ir_to_json.parse_flipper_bytes("100 00 00 00") is None
+
+
+@pytest.mark.parametrize(
+    ("protocol", "addr", "cmd", "expected"),
+    [
+        ("NEC", [0x04, 0, 0, 0], [0x08, 0, 0, 0], ("NEC", 0x20DF10EF, 32)),
+        ("NECext", [0x04, 0x01, 0, 0], [0x08, 0x00, 0, 0], ("NEC", 0x208010EF, 32)),
+        ("NECext", [0x04, 0x01, 0, 0], [0x08, 0x02, 0, 0], ("NEC", 0x20801040, 32)),
+        ("Samsung32", [0x07, 0, 0, 0], [0x02, 0, 0, 0], ("SAMSUNG", 0xE0E040BF, 32)),
+        ("SIRC", [0x01, 0, 0, 0], [0x15, 0, 0, 0], ("SONY", 0xA90, 12)),
+        ("SIRC15", [0x90, 0, 0, 0], [0x15, 0, 0, 0], ("SONY", 0x5409, 15)),
+        ("SIRC20", [0x3A, 0x01, 0, 0], [0x15, 0, 0, 0], ("SONY", 0xA8B90, 20)),
+        ("RC5", [0x00, 0, 0, 0], [0x0C, 0, 0, 0], ("RC5", 0x00C, 12)),
+        ("RC5X", [0x01, 0, 0, 0], [0x05, 0, 0, 0], ("RC5", 0x0045, 13)),
+        ("RC5X", [0x01, 0, 0, 0], [0x45, 0, 0, 0], ("RC5", 0x1045, 13)),
+        ("RC6", [0x04, 0, 0, 0], [0x0C, 0, 0, 0], ("RC6", 0x040C, 20)),
+        ("Unknown", [0, 0, 0, 0], [0, 0, 0, 0], None),
+    ],
+)
+def test_convert_parsed(
+    protocol: str,
+    addr: list[int],
+    cmd: list[int],
+    expected: tuple[str, int, int] | None,
+) -> None:
+    assert ir_to_json.convert_parsed(protocol, addr, cmd) == expected
+
+
+def test_key_helpers() -> None:
+    assert ir_to_json.parse_key_spec("p") == "p"
+    assert ir_to_json.parse_key_spec("`") == ""
+    assert ir_to_json.parse_key_spec("Enter") == "\n"
+    assert ir_to_json.parse_key_spec("SPACE") == " "
+    assert ir_to_json.parse_key_spec("bs") == "\b"
+    assert ir_to_json.parse_key_spec("invalid") == ""
+
+    assert ir_to_json.format_json_key("\n") == "enter"
+    assert ir_to_json.format_json_key(" ") == "space"
+    assert ir_to_json.format_json_key("\b") == "del"
+    assert ir_to_json.format_json_key("m") == "m"
+
+    assert ir_to_json.preferred_auto_key("Vol+") == "="
+    assert ir_to_json.preferred_auto_key("Vol_dn") == "-"
+    assert ir_to_json.preferred_auto_key("Play_Pause") == " "
+    used: set[str] = {"p"}
+    assert ir_to_json.assign_key("Power", used) == "1"
+
+
+def test_parse_example_lg_tv_ir() -> None:
+    lg_path = REPO_ROOT / "examples" / "remotes" / "lg_tv.ir"
+    device = ir_to_json.parse_ir_file(lg_path, "mauve", 32)
+    assert device is not None
+    assert device["name"] == "lg tv"
+    assert device["accent"] == "mauve"
+    assert device["mode"] == "ir"
+
+    by_key = {cmd["key"]: cmd for cmd in device["commands"]}
+    assert by_key["p"]["code"] == "0x20DF10EF"
+    assert by_key["="]["code"] == "0x20DF40BF"
+    assert by_key["-"]["code"] == "0x20DFC03F"
+    assert by_key["m"]["code"] == "0x20DF906F"
+    assert by_key["i"]["code"] == "0x20DFD02F"
+
+
+def test_parse_ir_file_key_override_raw_and_limits(tmp_path: Path) -> None:
+    ir_file = tmp_path / "mixed_device.ir"
+    timings = " ".join(["500"] * 600)
+    ir_file.write_text(
+        "\n".join(
+            [
+                "Filetype: IR library file",
+                "Version: 1",
+                "name: Power",
+                "type: parsed",
+                "protocol: NEC",
+                "address: 04 00 00 00",
+                "command: 08 00 00 00",
+                "name: VeryLongCommandNameHere",
+                "key: p",
+                "type: parsed",
+                "protocol: NEC",
+                "address: 04 00 00 00",
+                "command: 09 00 00 00",
+                "name: RawBurst",
+                "type: raw",
+                "frequency: 999999",
+                f"data: {timings}",
+                "name: RawEmpty",
+                "type: raw",
+                "frequency: 38000",
+                "data: ",
+                "name: WeirdType",
+                "type: bogus",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    device = ir_to_json.parse_ir_file(ir_file, "blue", 32)
+    assert device is not None
+    assert len(device["commands"]) == 3
+    by_label = {cmd["label"]: cmd for cmd in device["commands"]}
+    assert "VeryLongComman" in by_label
+    assert by_label["VeryLongComman"]["key"] == "p"
+    assert by_label["Power"]["key"] != "p"
+    assert by_label["RawBurst"]["protocol"] == "RAW"
+    assert by_label["RawBurst"]["freq"] == 38000
+    assert len(by_label["RawBurst"]["raw"]) == ir_to_json.MAX_RAW_TIMINGS
+
+    limited = ir_to_json.parse_ir_file(ir_file, "blue", 1)
+    assert limited is not None
+    assert len(limited["commands"]) == 1
+
+
+def test_parse_ir_file_errors(tmp_path: Path) -> None:
+    missing = tmp_path / "does_not_exist.ir"
+    assert ir_to_json.parse_ir_file(missing, "mauve", 32) is None
+
+    bad_type = tmp_path / "bad_type.ir"
+    bad_type.write_text("Filetype: Something Else\nVersion: 1\n", encoding="utf-8")
+    assert ir_to_json.parse_ir_file(bad_type, "mauve", 32) is None
+
+    bad_ver = tmp_path / "bad_ver.ir"
+    bad_ver.write_text("Filetype: IR signals file\nVersion: 9\n", encoding="utf-8")
+    assert ir_to_json.parse_ir_file(bad_ver, "mauve", 32) is None
+
+
+def test_cli_main_directory_and_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    in_dir = tmp_path / "remotes"
+    in_dir.mkdir()
+    src_ir = REPO_ROOT / "examples" / "remotes" / "lg_tv.ir"
+    (in_dir / "lg_tv.ir").write_text(src_ir.read_text(encoding="utf-8"), encoding="utf-8")
+    out_file = tmp_path / "out.json"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ir_to_json.py",
+            str(in_dir),
+            "-o",
+            str(out_file),
+            "--include-defaults",
+            "--ble-name",
+            "test-ble",
+            "--accent",
+            "teal",
+        ],
+    )
+    assert ir_to_json.main() == 0
+    data = json.loads(out_file.read_text(encoding="utf-8"))
+    assert data["ble_name"] == "test-ble"
+    assert data["include_defaults"] is True
+    assert len(data["devices"]) == 1
+    assert data["devices"][0]["accent"] == "teal"
+
+    bad_file = tmp_path / "bad.ir"
+    bad_file.write_text("not an ir file\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["ir_to_json.py", str(bad_file)])
+    assert ir_to_json.main() == 1
