@@ -28,6 +28,8 @@ constexpr size_t COMMANDS_PER_PAGE = 8;
 constexpr uint32_t CURSOR_BLINK_INTERVAL_MS = 500;
 constexpr size_t WIFI_SSID_MAX_LEN = 32;
 constexpr size_t WIFI_PASS_MAX_LEN = 64;
+constexpr uint32_t API_SEND_MIN_GAP_MS = 40;
+constexpr uint32_t RELOAD_FEEDBACK_MS = 2000;
 
 struct KeyRepeatState {
   bool active = false;
@@ -71,8 +73,32 @@ bool lastBleConnected = false;
 AppPrefs appPrefs;
 DisplayPowerState displayPowerState = DisplayPowerState::ACTIVE;
 uint32_t lastActivityMs = 0;
+uint32_t lastApiSendMs = 0;
+uint32_t reloadFeedbackUntilMs = 0;
+bool pendingUiRefresh = false;
 bool screenDirty = false;
 KeyRepeatState keyRepeat;
+
+void appendSettingsCard(LoadedConfig& cfg) {
+  Device settingsCard;
+  settingsCard.name = "Settings";
+  settingsCard.subtitle = "Wi-Fi & Device";
+  settingsCard.accentColor = Theme::ACCENT_SETTINGS;
+  settingsCard.mode = DeviceMode::SETTINGS;
+  cfg.devices.push_back(settingsCard);
+}
+
+void formatConfigReloadLabel(char* buf, size_t bufLen) {
+  if (reloadFeedbackUntilMs != 0 &&
+      static_cast<int32_t>(reloadFeedbackUntilMs - millis()) > 0) {
+    snprintf(buf, bufLen, "Reloaded!");
+    return;
+  }
+  const size_t devCount = appConfig.devices.size() > 1 ? appConfig.devices.size() - 1 : 0;
+  const char* src = configSourceLabel(appConfig.source);
+  snprintf(buf, bufLen, "%s (%u)", (src != nullptr && src[0] != '\0') ? src : "Built-in",
+           static_cast<unsigned>(devCount));
+}
 
 void playClickTone() {
   if (appPrefs.soundEnabled) {
@@ -138,8 +164,10 @@ void renderCurrentScreen() {
   } else if (currentScreen == ScreenState::WIFI) {
     uiDrawWifiScreen(wifiManager.getSnapshot(), batteryPct);
   } else if (currentScreen == ScreenState::SETTINGS) {
+    char reloadBuf[24];
+    formatConfigReloadLabel(reloadBuf, sizeof(reloadBuf));
     uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, appPrefs,
-                   bleIsConnected());
+                   bleIsConnected(), reloadBuf);
   } else if (currentScreen == ScreenState::LAUNCHER) {
     uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
                    configSourceLabel(appConfig.source), wifiState);
@@ -307,6 +335,83 @@ void openSelectedRemote(bool persistToNvs) {
   } else {
     snprintf(statusText, sizeof(statusText), "Ready");
   }
+}
+
+bool reloadAppConfig() {
+  std::string prevDeviceName;
+  bool prevWasSettings = false;
+  bool prevWasBle = false;
+  if (selectedDevice < appConfig.devices.size()) {
+    const Device& prev = appConfig.devices[selectedDevice];
+    prevDeviceName = prev.name;
+    prevWasSettings = prev.mode == DeviceMode::SETTINGS;
+    prevWasBle = prev.mode == DeviceMode::BLE_KEYBOARD;
+  }
+
+  keyRepeat.reset();
+  appConfig = loadDeviceConfig();
+  appendSettingsCard(appConfig);
+  wifiManager.setConfigSource(configSourceLabel(appConfig.source));
+
+  const size_t settingsIdx = appConfig.devices.size() - 1;
+  if (currentScreen == ScreenState::SETTINGS || currentScreen == ScreenState::WIFI_MANUAL ||
+      (currentScreen == ScreenState::WIFI && wifiReturnScreen == ScreenState::SETTINGS) ||
+      prevWasSettings) {
+    selectedDevice = settingsIdx;
+  } else if (currentScreen == ScreenState::REMOTE) {
+    const int idx = findDeviceIndexByName(appConfig.devices, prevDeviceName);
+    if (idx >= 0) {
+      selectedDevice = static_cast<size_t>(idx);
+      const bool nowIsBle = appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD;
+      if (prevWasBle != nowIsBle) {
+        if (prevWasBle) {
+          bleSetAdvertising(false);
+        }
+        openSelectedRemote(false);
+      } else {
+        const size_t cmdCount = appConfig.devices[selectedDevice].commands.size();
+        const size_t totalPages =
+            cmdCount == 0 ? 1 : (cmdCount + COMMANDS_PER_PAGE - 1) / COMMANDS_PER_PAGE;
+        if (remotePage >= totalPages) {
+          remotePage = 0;
+        }
+      }
+    } else {
+      if (prevWasBle) {
+        bleSetAdvertising(false);
+      }
+      currentScreen = ScreenState::LAUNCHER;
+      selectedDevice = 0;
+      remotePage = 0;
+      snprintf(statusText, sizeof(statusText), "Ready");
+    }
+  } else {
+    const int idx = findDeviceIndexByName(appConfig.devices, prevDeviceName);
+    selectedDevice = idx >= 0 ? static_cast<size_t>(idx) : 0;
+  }
+
+  reloadFeedbackUntilMs = millis() + RELOAD_FEEDBACK_MS;
+  pendingUiRefresh = true;
+  return true;
+}
+
+void executeApiSendRequest(const RemoteSendRequest& req) {
+  if (req.transport == ApiCommandTransport::IR) {
+    transmitCommand(req.irCommand, false, "API: ");
+  } else if (appPrefs.bleEnabled && bleIsConnected()) {
+    char label[24] = {};
+    if (bleSendNavKey(req.key, label, sizeof(label))) {
+      setStatus("API: ", label);
+      playClickTone();
+    } else {
+      snprintf(statusText, sizeof(statusText), "API: Send Fail");
+      playErrorTone();
+    }
+  } else {
+    snprintf(statusText, sizeof(statusText), "API: BLE Off/Disc");
+    playErrorTone();
+  }
+  renderCurrentScreen();
 }
 
 void handleKey(char key, bool fnHeld) {
@@ -510,6 +615,13 @@ void handleKey(char key, bool fnHeld) {
           }
           handled = true;
           break;
+        case SettingsItem::RELOAD_CONFIG:
+          if (isConfirm) {
+            reloadAppConfig();
+            playClickTone();
+            handled = true;
+          }
+          break;
         case SettingsItem::COUNT:
           break;
       }
@@ -596,14 +708,16 @@ void setup() {
   M5Cardputer.Display.setBrightness(appPrefs.brightness);
 
   appConfig = loadDeviceConfig();
-  Device settingsCard;
-  settingsCard.name = "Settings";
-  settingsCard.subtitle = "Wi-Fi & Device";
-  settingsCard.accentColor = Theme::ACCENT_SETTINGS;
-  settingsCard.mode = DeviceMode::SETTINGS;
-  appConfig.devices.push_back(settingsCard);
+  appendSettingsCard(appConfig);
   irsend.begin();
   uiInit();
+  WifiAppHooks wifiHooks;
+  wifiHooks.getDevices = []() -> const std::vector<Device>* { return &appConfig.devices; };
+  wifiHooks.getConfigSource = []() -> ConfigSource { return appConfig.source; };
+  wifiHooks.isBleEnabled = []() -> bool { return appPrefs.bleEnabled; };
+  wifiHooks.isBleConnected = []() -> bool { return bleIsConnected(); };
+  wifiHooks.reloadConfig = []() -> bool { return reloadAppConfig(); };
+  wifiManager.setAppHooks(wifiHooks);
   wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
   wifiManager.begin(configSourceLabel(appConfig.source));
   lastWifiState = wifiManager.getState();
@@ -628,6 +742,21 @@ void loop() {
 
   const WifiState currentWifiState = wifiManager.getState();
   const uint32_t now = millis();
+  if (pendingUiRefresh) {
+    pendingUiRefresh = false;
+    renderCurrentScreen();
+  }
+  if (reloadFeedbackUntilMs != 0 && static_cast<int32_t>(now - reloadFeedbackUntilMs) >= 0) {
+    reloadFeedbackUntilMs = 0;
+    if (currentScreen == ScreenState::SETTINGS) {
+      renderCurrentScreen();
+    }
+  }
+  RemoteSendRequest apiReq;
+  if (now - lastApiSendMs >= API_SEND_MIN_GAP_MS && wifiManager.popQueuedCommand(&apiReq)) {
+    lastApiSendMs = now;
+    executeApiSendRequest(apiReq);
+  }
   if (currentWifiState != lastWifiState) {
     lastWifiState = currentWifiState;
     if (currentScreen == ScreenState::WIFI_MANUAL &&

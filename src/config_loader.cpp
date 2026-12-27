@@ -19,6 +19,7 @@
 
 #include "config.h"
 #include "devices.h"
+#include "web_api_utils.h"
 
 namespace {
 
@@ -152,35 +153,6 @@ bool parseUint64Variant(JsonVariantConst value, uint64_t* out) {
     return parseUint64(value.as<const char*>(), out);
   }
   return false;
-}
-
-char parseKeySpec(const char* text) {
-  if (text == nullptr) {
-    return 0;
-  }
-  const std::string trimmed = trimCopy(text);
-  if (trimmed.empty()) {
-    return 0;
-  }
-  if (trimmed.size() == 1) {
-    const char ch = trimmed[0];
-    if (ch >= 0x20 && ch <= 0x7E && ch != '`') {
-      return ch;
-    }
-    return 0;
-  }
-
-  const std::string lower = toLowerCopy(trimmed);
-  if (lower == "enter" || lower == "ok" || lower == "return" || lower == "ent") {
-    return '\n';
-  }
-  if (lower == "space" || lower == "spc") {
-    return ' ';
-  }
-  if (lower == "del" || lower == "backspace" || lower == "bs") {
-    return '\b';
-  }
-  return 0;
 }
 
 bool parseProtocol(const char* text, IrProtocol* out) {
@@ -1111,18 +1083,82 @@ StartupSelection resolveStartupDevice(const std::vector<Device>& devices,
   return sel;
 }
 
+#ifdef ARDUINO
+bool sdSpiInitialized = false;
+bool sdMounted = false;
+bool littleFsMounted = false;
+
+bool ensureSdMounted(bool forceRemount = false) {
+  if (forceRemount && sdMounted) {
+    SD.end();
+    sdMounted = false;
+  }
+  if (sdMounted) {
+    File root = SD.open("/");
+    if (root && root.isDirectory()) {
+      root.close();
+      return true;
+    }
+    if (root) {
+      root.close();
+    }
+    SD.end();
+    sdMounted = false;
+  }
+  if (!sdSpiInitialized) {
+    SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
+    sdSpiInitialized = true;
+  }
+  if (SD.begin(SD_SPI_CS_PIN, SPI, 25000000) && SD.cardType() != CARD_NONE) {
+    sdMounted = true;
+    return true;
+  }
+  SD.end();
+  return false;
+}
+
+bool ensureLittleFsMounted(bool formatOnFail) {
+  if (littleFsMounted) {
+    return true;
+  }
+  if (LittleFS.begin(formatOnFail)) {
+    littleFsMounted = true;
+    return true;
+  }
+  return false;
+}
+
+fs::FS* resolveStorageFs(bool formatLittleFsOnFail, ConfigStorageTarget* targetOut) {
+  if (ensureSdMounted(false)) {
+    if (targetOut != nullptr) {
+      *targetOut = ConfigStorageTarget::SD_CARD;
+    }
+    return &SD;
+  }
+  if (ensureLittleFsMounted(formatLittleFsOnFail)) {
+    if (targetOut != nullptr) {
+      *targetOut = ConfigStorageTarget::LITTLEFS;
+    }
+    return &LittleFS;
+  }
+  if (targetOut != nullptr) {
+    *targetOut = ConfigStorageTarget::NONE;
+  }
+  return nullptr;
+}
+#endif
+
 LoadedConfig loadDeviceConfig() {
   LoadedConfig loaded;
 
 #ifdef ARDUINO
-  SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
-  if (SD.begin(SD_SPI_CS_PIN, SPI, 25000000)) {
+  if (ensureSdMounted(true)) {
     if (loadFromFs(SD, ConfigSource::SD_CARD, &loaded)) {
       return loaded;
     }
   }
 
-  if (LittleFS.begin(false)) {
+  if (ensureLittleFsMounted(false)) {
     if (loadFromFs(LittleFS, ConfigSource::LITTLEFS, &loaded)) {
       return loaded;
     }
@@ -1145,4 +1181,298 @@ const char* configSourceLabel(ConfigSource source) {
     default:
       return "";
   }
+}
+
+const char* configSourceName(ConfigSource source) {
+  switch (source) {
+    case ConfigSource::SD_CARD:
+      return "sd";
+    case ConfigSource::LITTLEFS:
+      return "littlefs";
+    case ConfigSource::BUILTIN:
+    default:
+      return "builtin";
+  }
+}
+
+const char* configStorageName(ConfigStorageTarget target) {
+  switch (target) {
+    case ConfigStorageTarget::SD_CARD:
+      return "sd";
+    case ConfigStorageTarget::LITTLEFS:
+      return "littlefs";
+    case ConfigStorageTarget::NONE:
+    default:
+      return "none";
+  }
+}
+
+const char* irProtocolName(IrProtocol protocol) {
+  switch (protocol) {
+    case IrProtocol::NEC:
+      return "NEC";
+    case IrProtocol::SAMSUNG:
+      return "SAMSUNG";
+    case IrProtocol::SONY:
+      return "SONY";
+    case IrProtocol::LG:
+      return "LG";
+    case IrProtocol::RC5:
+      return "RC5";
+    case IrProtocol::RC6:
+      return "RC6";
+    case IrProtocol::RAW:
+      return "RAW";
+  }
+  return "NEC";
+}
+
+char parseKeySpec(const char* text) {
+  if (text == nullptr) {
+    return 0;
+  }
+  const std::string trimmed = trimCopy(text);
+  if (trimmed.empty()) {
+    return 0;
+  }
+  if (trimmed.size() == 1) {
+    const char ch = trimmed[0];
+    if (ch >= 0x20 && ch <= 0x7E && ch != '`') {
+      return ch;
+    }
+    return 0;
+  }
+
+  const std::string lower = toLowerCopy(trimmed);
+  if (lower == "enter" || lower == "ok" || lower == "return" || lower == "ent") {
+    return '\n';
+  }
+  if (lower == "space" || lower == "spc") {
+    return ' ';
+  }
+  if (lower == "del" || lower == "backspace" || lower == "bs") {
+    return '\b';
+  }
+  return 0;
+}
+
+ConfigFileList listConfigFiles() {
+  ConfigFileList result;
+#ifdef ARDUINO
+  fs::FS* fs = resolveStorageFs(false, &result.storage);
+  if (fs == nullptr) {
+    return result;
+  }
+
+  if (fs->exists(CONFIG_JSON_PATH)) {
+    File mainFile = fs->open(CONFIG_JSON_PATH, FILE_READ);
+    if (mainFile && !mainFile.isDirectory()) {
+      ConfigFileEntry entry;
+      entry.path = CONFIG_JSON_PATH;
+      entry.size = mainFile.size();
+      result.files.push_back(std::move(entry));
+    }
+    if (mainFile) {
+      mainFile.close();
+    }
+  }
+
+  File dir = fs->open(REMOTES_DIR_PATH);
+  if (dir && dir.isDirectory()) {
+    std::vector<ConfigFileEntry> remotes;
+    File item = dir.openNextFile();
+    while (item && remotes.size() < MAX_REMOTE_FILES) {
+      if (!item.isDirectory()) {
+        const std::string name = item.name();
+        const size_t slash = name.find_last_of('/');
+        const std::string base = slash == std::string::npos ? name : name.substr(slash + 1);
+        if (!base.empty() && base[0] != '.' &&
+            (endsWithIgnoreCase(base, ".ir") || endsWithIgnoreCase(base, ".json"))) {
+          ConfigFileEntry entry;
+          entry.path = std::string(REMOTES_DIR_PATH) + "/" + base;
+          entry.size = item.size();
+          remotes.push_back(std::move(entry));
+        }
+      }
+      item.close();
+      item = dir.openNextFile();
+    }
+    dir.close();
+
+    std::sort(remotes.begin(), remotes.end(),
+              [](const ConfigFileEntry& a, const ConfigFileEntry& b) { return a.path < b.path; });
+    for (auto& entry : remotes) {
+      result.files.push_back(std::move(entry));
+    }
+  } else if (dir) {
+    dir.close();
+  }
+#endif
+  return result;
+}
+
+bool readConfigFile(const std::string& path, std::string* contentOut,
+                    ConfigStorageTarget* storageOut) {
+  if (contentOut == nullptr) {
+    return false;
+  }
+#ifdef ARDUINO
+  std::string normPath;
+  if (!normalizeManagedConfigPath(path, &normPath)) {
+    return false;
+  }
+  ConfigStorageTarget target = ConfigStorageTarget::NONE;
+  fs::FS* fs = resolveStorageFs(false, &target);
+  if (storageOut != nullptr) {
+    *storageOut = target;
+  }
+  if (fs == nullptr || !fs->exists(normPath.c_str())) {
+    return false;
+  }
+  File file = fs->open(normPath.c_str(), FILE_READ);
+  if (!file || file.isDirectory()) {
+    if (file) {
+      file.close();
+    }
+    return false;
+  }
+  const size_t fileSize = file.size();
+  if (fileSize > MAX_CONFIG_FILE_BYTES) {
+    file.close();
+    return false;
+  }
+  contentOut->clear();
+  contentOut->reserve(fileSize);
+  uint8_t buf[256];
+  while (file.available()) {
+    const size_t n = file.read(buf, sizeof(buf));
+    if (n == 0) {
+      break;
+    }
+    contentOut->append(reinterpret_cast<const char*>(buf), n);
+    if (contentOut->size() > MAX_CONFIG_FILE_BYTES) {
+      file.close();
+      contentOut->clear();
+      return false;
+    }
+  }
+  file.close();
+  return true;
+#else
+  (void)path;
+  if (storageOut != nullptr) {
+    *storageOut = ConfigStorageTarget::NONE;
+  }
+  return false;
+#endif
+}
+
+bool writeConfigFile(const std::string& path, const std::string& content,
+                     ConfigStorageTarget* storageOut, std::string* errorOut) {
+  std::string normPath;
+  if (!normalizeManagedConfigPath(path, &normPath)) {
+    if (errorOut != nullptr) {
+      *errorOut = "Invalid config path";
+    }
+    return false;
+  }
+  if (content.size() > MAX_CONFIG_FILE_BYTES) {
+    if (errorOut != nullptr) {
+      *errorOut = "File exceeds 64 KB limit";
+    }
+    return false;
+  }
+#ifdef ARDUINO
+  ConfigStorageTarget target = ConfigStorageTarget::NONE;
+  fs::FS* fs = resolveStorageFs(true, &target);
+  if (storageOut != nullptr) {
+    *storageOut = target;
+  }
+  if (fs == nullptr) {
+    if (errorOut != nullptr) {
+      *errorOut = "No writable storage available";
+    }
+    return false;
+  }
+  if (normPath.rfind("/remotes/", 0) == 0 && !fs->exists(REMOTES_DIR_PATH)) {
+    if (!fs->mkdir(REMOTES_DIR_PATH)) {
+      if (errorOut != nullptr) {
+        *errorOut = "Failed to create /remotes directory";
+      }
+      return false;
+    }
+  }
+  File file = fs->open(normPath.c_str(), FILE_WRITE);
+  if (!file) {
+    if (errorOut != nullptr) {
+      *errorOut = "Failed to open file for writing";
+    }
+    return false;
+  }
+  const size_t written =
+      content.empty() ? 0
+                      : file.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
+  file.close();
+  if (written != content.size()) {
+    if (errorOut != nullptr) {
+      *errorOut = "Short write to storage";
+    }
+    return false;
+  }
+  return true;
+#else
+  (void)content;
+  if (storageOut != nullptr) {
+    *storageOut = ConfigStorageTarget::NONE;
+  }
+  if (errorOut != nullptr) {
+    *errorOut = "Storage unavailable in native build";
+  }
+  return false;
+#endif
+}
+
+bool deleteConfigFile(const std::string& path, ConfigStorageTarget* storageOut,
+                      std::string* errorOut) {
+  std::string normPath;
+  if (!normalizeManagedConfigPath(path, &normPath)) {
+    if (errorOut != nullptr) {
+      *errorOut = "Invalid config path";
+    }
+    return false;
+  }
+#ifdef ARDUINO
+  ConfigStorageTarget target = ConfigStorageTarget::NONE;
+  fs::FS* fs = resolveStorageFs(false, &target);
+  if (storageOut != nullptr) {
+    *storageOut = target;
+  }
+  if (fs == nullptr) {
+    if (errorOut != nullptr) {
+      *errorOut = "No storage available";
+    }
+    return false;
+  }
+  if (!fs->exists(normPath.c_str())) {
+    if (errorOut != nullptr) {
+      *errorOut = "File not found";
+    }
+    return false;
+  }
+  if (!fs->remove(normPath.c_str())) {
+    if (errorOut != nullptr) {
+      *errorOut = "Failed to delete file";
+    }
+    return false;
+  }
+  return true;
+#else
+  if (storageOut != nullptr) {
+    *storageOut = ConfigStorageTarget::NONE;
+  }
+  if (errorOut != nullptr) {
+    *errorOut = "Storage unavailable in native build";
+  }
+  return false;
+#endif
 }

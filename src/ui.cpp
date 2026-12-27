@@ -2,6 +2,7 @@
 
 #include <M5Cardputer.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "config.h"
 #include "power_policy.h"
@@ -435,7 +436,7 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
 }
 
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
-                    const AppPrefs& prefs, bool bleConnected) {
+                    const AppPrefs& prefs, bool bleConnected, const char* configReloadLabel) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Settings", batteryPct, wifi.state);
 
@@ -505,6 +506,12 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
   formatTimeoutLabel(prefs.offTimeoutSec, offBuf, sizeof(offBuf));
   const uint16_t offColor = prefs.offTimeoutSec > 0 ? Theme::ACCENT_SETTINGS : Theme::SUBTEXT;
 
+  const bool isReloaded =
+      configReloadLabel != nullptr && strcmp(configReloadLabel, "Reloaded!") == 0;
+  const char* reloadVal =
+      (configReloadLabel != nullptr && configReloadLabel[0] != '\0') ? configReloadLabel : "Run >";
+  const uint16_t reloadColor = isReloaded ? Theme::BATTERY_OK : Theme::ACCENT_SETTINGS;
+
   struct SettingsRow {
     const char* label;
     const char* value;
@@ -523,6 +530,7 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       {"Screen Off", offBuf, offColor},
       {"Sound", prefs.soundEnabled ? "ON" : "OFF",
        prefs.soundEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT},
+      {"Reload Config", reloadVal, reloadColor},
   };
   static_assert(sizeof(rows) / sizeof(rows[0]) == SETTINGS_ITEM_COUNT,
                 "Settings rows must match SettingsItem enum");

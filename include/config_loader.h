@@ -11,6 +11,22 @@ enum class ConfigSource {
   LITTLEFS,
 };
 
+enum class ConfigStorageTarget {
+  NONE,
+  SD_CARD,
+  LITTLEFS,
+};
+
+struct ConfigFileEntry {
+  std::string path;
+  size_t size = 0;
+};
+
+struct ConfigFileList {
+  ConfigStorageTarget storage = ConfigStorageTarget::NONE;
+  std::vector<ConfigFileEntry> files;
+};
+
 struct LoadedConfig {
   std::vector<Device> devices;
   std::string bleDeviceName;
@@ -25,6 +41,19 @@ struct StartupSelection {
 
 LoadedConfig loadDeviceConfig();
 const char* configSourceLabel(ConfigSource source);
+const char* configSourceName(ConfigSource source);
+const char* configStorageName(ConfigStorageTarget target);
+const char* irProtocolName(IrProtocol protocol);
+char parseKeySpec(const char* text);
+
+ConfigFileList listConfigFiles();
+bool readConfigFile(const std::string& path, std::string* contentOut,
+                    ConfigStorageTarget* storageOut = nullptr);
+bool writeConfigFile(const std::string& path, const std::string& content,
+                     ConfigStorageTarget* storageOut = nullptr,
+                     std::string* errorOut = nullptr);
+bool deleteConfigFile(const std::string& path, ConfigStorageTarget* storageOut = nullptr,
+                      std::string* errorOut = nullptr);
 
 bool parseConfigJsonText(const char* jsonText, LoadedConfig* outConfig);
 bool parseFlipperIrText(const char* irText, const char* path, Device* outDevice);

@@ -96,8 +96,18 @@ Modeled after `M5Cardputer-UserDemo`:
 ### Web Portal & Endpoints
 
 - **AP Setup Mode** (`http://192.168.4.1`): Catppuccin Mocha captive portal with async network scanner (`/scan`), clickable SSID picker with RSSI/lock status, password eye toggle, mDNS hostname field, and OTA link (`/update`).
-- **STA Dashboard** (`http://cpa-remote.local` or device IP): Shows SSID, IP, RSSI, mDNS host, and config source, with actions for **Wi-Fi Settings** (`/wifi`), **Firmware Update** (`/update`), **Reboot to AP Setup Mode** (`/reboot_ap`), and **Forget Wi-Fi & Reset** (`/reset`).
-- **Status JSON** (`/api/status`): Returns current version, Wi-Fi state, SSID, IP, RSSI, hostname, AP SSID, and config source.
+- **STA Dashboard** (`http://cpa-remote.local` or device IP): Shows SSID, IP, RSSI, mDNS host, and config source, with actions for **Wi-Fi Settings** (`/wifi`), **Config Manager** (`/config`), **Firmware Update** (`/update`), **Reboot to AP Setup Mode** (`/reboot_ap`), and **Forget Wi-Fi & Reset** (`/reset`).
+- **Web Config Manager** (`/config`): Catppuccin Mocha file manager to list, upload, create, edit, and delete `/cpa-remote.json` and `/remotes/*.ir` / `*.json` on SD (or LittleFS fallback). Saving, uploading, or deleting triggers hot-reload automatically (also available manually on-device via **Settings → Reload Config** or `POST /config/reload`).
+- **Status JSON** (`/api/status`): Returns current version, Wi-Fi state, SSID, IP, RSSI, hostname, AP SSID, config source, and Wi-Fi idle timeout.
+- **Remote Control REST API**:
+  - `GET /api/devices`: Lists loaded IR/BLE devices, modes, and available command keys/labels (`transport`: `"ir"` or `"ble"`).
+  - `POST /api/send`: Queues a command onto the main loop for safe IR/BLE dispatch. Accepts JSON (`{"device":"LG TV","key":"="}` or `{"device":"Apple TV","label":"PLAY/PAUSE"}`) or form/query parameters. Returns `200` when queued, `400` on invalid request/placeholder, `404` when device/command not found, and `503` when BLE is disabled/disconnected (or queue full).
+  ```bash
+  curl http://cpa-remote.local/api/devices
+  curl -X POST http://cpa-remote.local/api/send \
+    -H "Content-Type: application/json" \
+    -d '{"device":"LG TV","label":"VOL+"}'
+  ```
 - **Web OTA** (`/update`): Drag-and-drop update page. Upload **`firmware.bin`** (app image), **not** `cpa-remote-merged.bin`.
 - **Improv Wi-Fi (Serial)**: Provision Wi-Fi credentials directly over USB serial (`115200` baud) using any Improv-compatible web tool.
 

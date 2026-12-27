@@ -3,6 +3,10 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
+
+#include "config_loader.h"
+#include "ir_types.h"
 
 // Keep WiFi/WebServer/DNSServer/ESPmDNS/Improv/Preferences/Update headers
 // isolated inside src/wifi_manager.cpp to avoid collisions with M5Cardputer.
@@ -25,6 +29,27 @@ struct WifiSnapshot {
   bool hasCredentials = false;
 };
 
+enum class ApiCommandTransport {
+  IR,
+  BLE_NAV,
+};
+
+struct RemoteSendRequest {
+  ApiCommandTransport transport = ApiCommandTransport::IR;
+  std::string deviceName;
+  std::string label;
+  char key = 0;
+  IrCommand irCommand;
+};
+
+struct WifiAppHooks {
+  const std::vector<Device>* (*getDevices)() = nullptr;
+  ConfigSource (*getConfigSource)() = nullptr;
+  bool (*isBleEnabled)() = nullptr;
+  bool (*isBleConnected)() = nullptr;
+  bool (*reloadConfig)() = nullptr;
+};
+
 class WifiManager {
  public:
   WifiManager();
@@ -35,6 +60,9 @@ class WifiManager {
 
   void begin(const char* configSourceLabel = "");
   void update();
+  void setAppHooks(const WifiAppHooks& hooks);
+  void setConfigSource(const char* configSourceLabel);
+  bool popQueuedCommand(RemoteSendRequest* out);
   void startAPMode(bool manual = true);
   void reconnect();
   void connectManual(const char* ssid, const char* password);

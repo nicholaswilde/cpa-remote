@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "power_policy.h"
+#include "web_api_utils.h"
 #include "wifi_portal_html.h"
 
 namespace {
@@ -130,6 +131,13 @@ struct WifiManager::Impl {
   uint16_t idleTimeoutSec = WIFI_TIMEOUT_DEFAULT_SEC;
   uint32_t lastActivityMs = 0;
   bool otaInProgress = false;
+  bool configUploadInProgress = false;
+  bool configUploadTooLarge = false;
+  std::string configUploadPath;
+  std::string configUploadError;
+  std::string configUploadBuf;
+  WifiAppHooks appHooks;
+  RemoteSendQueue sendQueue;
 
   void touchActivity() { lastActivityMs = millis(); }
 
@@ -537,6 +545,366 @@ struct WifiManager::Impl {
     webServer->client().flush();
   }
 
+  void sendJsonDoc(int statusCode, const JsonDocument& doc) {
+    String body;
+    serializeJson(doc, body);
+    webServer->send(statusCode, "application/json", body);
+  }
+
+  void sendJsonError(int statusCode, const char* message) {
+    JsonDocument doc;
+    doc["ok"] = false;
+    doc["error"] = message != nullptr ? message : "Error";
+    sendJsonDoc(statusCode, doc);
+  }
+
+  size_t getNonSettingsDeviceCount() const {
+    if (appHooks.getDevices == nullptr) {
+      return 0;
+    }
+    const std::vector<Device>* devices = appHooks.getDevices();
+    if (devices == nullptr) {
+      return 0;
+    }
+    size_t count = 0;
+    for (const auto& dev : *devices) {
+      if (dev.mode != DeviceMode::SETTINGS) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  const char* getActiveConfigSourceName() const {
+    if (appHooks.getConfigSource != nullptr) {
+      return configSourceName(appHooks.getConfigSource());
+    }
+    return "builtin";
+  }
+
+  void appendReloadFields(JsonDocument& doc, bool triggerReload) {
+    bool reloaded = false;
+    if (triggerReload && appHooks.reloadConfig != nullptr) {
+      reloaded = appHooks.reloadConfig();
+    }
+    doc["reloaded"] = reloaded;
+    doc["config_source"] = getActiveConfigSourceName();
+    doc["device_count"] = getNonSettingsDeviceCount();
+  }
+
+  void resetConfigUploadState() {
+    configUploadInProgress = false;
+    configUploadTooLarge = false;
+    configUploadPath.clear();
+    configUploadError.clear();
+    std::string().swap(configUploadBuf);
+  }
+
+  void handleConfigPage() {
+    touchActivity();
+    String html = FPSTR(WIFI_CONFIG_HTML);
+    html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
+    webServer->send(200, "text/html", html);
+  }
+
+  void handleConfigFiles() {
+    touchActivity();
+    const ConfigFileList listing = listConfigFiles();
+    JsonDocument doc;
+    doc["storage"] = configStorageName(listing.storage);
+    doc["config_source"] = getActiveConfigSourceName();
+    doc["device_count"] = getNonSettingsDeviceCount();
+    JsonArray filesArr = doc["files"].to<JsonArray>();
+    for (const auto& entry : listing.files) {
+      JsonObject obj = filesArr.add<JsonObject>();
+      obj["path"] = entry.path;
+      obj["size"] = entry.size;
+    }
+    sendJsonDoc(200, doc);
+  }
+
+  void handleConfigFileGet() {
+    touchActivity();
+    std::string normPath;
+    if (!webServer->hasArg("path") ||
+        !normalizeManagedConfigPath(webServer->arg("path").c_str(), &normPath)) {
+      webServer->send(400, "text/plain", "Invalid config path");
+      return;
+    }
+    std::string content;
+    if (!readConfigFile(normPath, &content)) {
+      webServer->send(404, "text/plain", "File not found");
+      return;
+    }
+    webServer->send(200, "text/plain; charset=utf-8", content.c_str());
+  }
+
+  void handleConfigFileSave() {
+    touchActivity();
+    std::string normPath;
+    if (!webServer->hasArg("path") ||
+        !normalizeManagedConfigPath(webServer->arg("path").c_str(), &normPath)) {
+      sendJsonError(400, "Invalid config path");
+      return;
+    }
+
+    String rawBody = webServer->arg("plain");
+    if (rawBody.length() == 0 && webServer->hasArg("content")) {
+      rawBody = webServer->arg("content");
+    }
+    const std::string content(rawBody.c_str(), rawBody.length());
+    std::string validationErr;
+    if (!validateConfigFileContent(normPath, content, &validationErr)) {
+      sendJsonError(400, validationErr.c_str());
+      return;
+    }
+
+    ConfigStorageTarget target = ConfigStorageTarget::NONE;
+    std::string writeErr;
+    if (!writeConfigFile(normPath, content, &target, &writeErr)) {
+      sendJsonError(500, writeErr.empty() ? "Write failed" : writeErr.c_str());
+      return;
+    }
+
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["path"] = normPath;
+    doc["storage"] = configStorageName(target);
+    doc["bytes"] = content.size();
+    appendReloadFields(doc, true);
+    sendJsonDoc(200, doc);
+  }
+
+  void handleConfigFileDelete() {
+    touchActivity();
+    std::string rawPath;
+    if (webServer->hasArg("path")) {
+      rawPath = webServer->arg("path").c_str();
+    } else if (webServer->hasArg("plain")) {
+      JsonDocument reqDoc;
+      if (!deserializeJson(reqDoc, webServer->arg("plain"))) {
+        const char* pathStr = reqDoc["path"].as<const char*>();
+        if (pathStr != nullptr) {
+          rawPath = pathStr;
+        }
+      }
+    }
+
+    std::string normPath;
+    if (!normalizeManagedConfigPath(rawPath, &normPath)) {
+      sendJsonError(400, "Invalid config path");
+      return;
+    }
+
+    ConfigStorageTarget target = ConfigStorageTarget::NONE;
+    std::string delErr;
+    if (!deleteConfigFile(normPath, &target, &delErr)) {
+      const int code = delErr == "File not found" ? 404 : 500;
+      sendJsonError(code, delErr.empty() ? "Delete failed" : delErr.c_str());
+      return;
+    }
+
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["path"] = normPath;
+    doc["storage"] = configStorageName(target);
+    appendReloadFields(doc, true);
+    sendJsonDoc(200, doc);
+  }
+
+  void handleConfigReload() {
+    touchActivity();
+    JsonDocument doc;
+    doc["ok"] = true;
+    appendReloadFields(doc, true);
+    sendJsonDoc(200, doc);
+  }
+
+  void registerConfigRoutes() {
+    if (webServer == nullptr) {
+      return;
+    }
+
+    webServer->on("/config", HTTP_GET, [this]() { handleConfigPage(); });
+    webServer->on("/config/files", HTTP_GET, [this]() { handleConfigFiles(); });
+    webServer->on("/config/file", HTTP_GET, [this]() { handleConfigFileGet(); });
+    webServer->on("/config/file", HTTP_POST, [this]() { handleConfigFileSave(); });
+    webServer->on("/config/file", HTTP_DELETE, [this]() { handleConfigFileDelete(); });
+    webServer->on("/config/delete", HTTP_POST, [this]() { handleConfigFileDelete(); });
+    webServer->on("/config/reload", HTTP_POST, [this]() { handleConfigReload(); });
+
+    webServer->on(
+        "/config/upload", HTTP_POST,
+        [this]() {
+          touchActivity();
+          configUploadInProgress = false;
+          std::string path = std::move(configUploadPath);
+          std::string err = std::move(configUploadError);
+          std::string content;
+          content.swap(configUploadBuf);
+          const bool tooLarge = configUploadTooLarge;
+          resetConfigUploadState();
+
+          if (tooLarge) {
+            sendJsonError(413, "File exceeds 64 KB limit");
+            return;
+          }
+          if (!err.empty()) {
+            sendJsonError(400, err.c_str());
+            return;
+          }
+          if (path.empty()) {
+            sendJsonError(400, "No file uploaded");
+            return;
+          }
+
+          std::string validationErr;
+          if (!validateConfigFileContent(path, content, &validationErr)) {
+            sendJsonError(400, validationErr.c_str());
+            return;
+          }
+
+          ConfigStorageTarget target = ConfigStorageTarget::NONE;
+          std::string writeErr;
+          const size_t bytes = content.size();
+          const bool wrote = writeConfigFile(path, content, &target, &writeErr);
+          std::string().swap(content);
+          if (!wrote) {
+            sendJsonError(500, writeErr.empty() ? "Write failed" : writeErr.c_str());
+            return;
+          }
+
+          JsonDocument doc;
+          doc["ok"] = true;
+          doc["path"] = path;
+          doc["storage"] = configStorageName(target);
+          doc["bytes"] = bytes;
+          appendReloadFields(doc, true);
+          sendJsonDoc(200, doc);
+        },
+        [this]() {
+          HTTPUpload& upload = webServer->upload();
+          touchActivity();
+          if (upload.status == UPLOAD_FILE_START) {
+            resetConfigUploadState();
+            configUploadInProgress = true;
+            std::string target;
+            bool valid = false;
+            if (webServer->hasArg("path") && webServer->arg("path").length() > 0) {
+              valid = normalizeManagedConfigPath(webServer->arg("path").c_str(), &target);
+            } else {
+              valid = buildUploadTargetPath(upload.filename.c_str(), &target);
+            }
+            if (valid) {
+              configUploadPath = std::move(target);
+            } else {
+              configUploadError = "Invalid filename (use cpa-remote.json or *.ir/*.json)";
+            }
+          } else if (upload.status == UPLOAD_FILE_WRITE) {
+            if (!configUploadError.empty() || configUploadTooLarge) {
+              return;
+            }
+            if (configUploadBuf.size() + upload.currentSize > MAX_CONFIG_FILE_BYTES) {
+              configUploadTooLarge = true;
+              std::string().swap(configUploadBuf);
+              return;
+            }
+            configUploadBuf.append(reinterpret_cast<const char*>(upload.buf), upload.currentSize);
+          } else if (upload.status == UPLOAD_FILE_END) {
+            configUploadInProgress = false;
+          } else if (upload.status == UPLOAD_FILE_ABORTED) {
+            resetConfigUploadState();
+          }
+        });
+  }
+
+  void handleApiDevices() {
+    touchActivity();
+    const std::vector<Device> emptyDevices;
+    const std::vector<Device>& devices =
+        (appHooks.getDevices != nullptr && appHooks.getDevices() != nullptr)
+            ? *appHooks.getDevices()
+            : emptyDevices;
+    const ConfigSource source =
+        appHooks.getConfigSource != nullptr ? appHooks.getConfigSource() : ConfigSource::BUILTIN;
+    const bool bleEnabled = appHooks.isBleEnabled != nullptr ? appHooks.isBleEnabled() : false;
+    const bool bleConnected =
+        appHooks.isBleConnected != nullptr ? appHooks.isBleConnected() : false;
+
+    JsonDocument doc;
+    populateDevicesJson(doc, devices, source, bleEnabled, bleConnected);
+    sendJsonDoc(200, doc);
+  }
+
+  void handleApiSend() {
+    touchActivity();
+    std::string deviceName;
+    std::string keySpec;
+    std::string labelSpec;
+
+    const String rawBody = webServer->arg("plain");
+    if (rawBody.length() > 0) {
+      JsonDocument reqDoc;
+      const DeserializationError err = deserializeJson(reqDoc, rawBody);
+      if (err) {
+        sendJsonError(400, "Invalid JSON body");
+        return;
+      }
+      if (reqDoc["device"].is<const char*>()) {
+        deviceName = reqDoc["device"].as<const char*>();
+      }
+      if (reqDoc["key"].is<const char*>()) {
+        keySpec = reqDoc["key"].as<const char*>();
+      }
+      if (reqDoc["label"].is<const char*>()) {
+        labelSpec = reqDoc["label"].as<const char*>();
+      }
+    } else {
+      if (webServer->hasArg("device")) {
+        deviceName = webServer->arg("device").c_str();
+      }
+      if (webServer->hasArg("key")) {
+        keySpec = webServer->arg("key").c_str();
+      }
+      if (webServer->hasArg("label")) {
+        labelSpec = webServer->arg("label").c_str();
+      }
+    }
+
+    if (appHooks.getDevices == nullptr || appHooks.getDevices() == nullptr) {
+      sendJsonError(503, "Device registry unavailable");
+      return;
+    }
+
+    const bool bleEnabled = appHooks.isBleEnabled != nullptr ? appHooks.isBleEnabled() : false;
+    const bool bleConnected =
+        appHooks.isBleConnected != nullptr ? appHooks.isBleConnected() : false;
+
+    RemoteSendRequest req;
+    std::string errMsg;
+    const ApiSendResolveStatus status = resolveRemoteApiCommand(
+        *appHooks.getDevices(), bleEnabled, bleConnected, deviceName, keySpec, labelSpec, &req,
+        &errMsg);
+    if (status != ApiSendResolveStatus::OK) {
+      sendJsonError(apiResolveHttpStatus(status), errMsg.c_str());
+      return;
+    }
+
+    if (!sendQueue.push(req)) {
+      sendJsonError(503, "Command queue is full");
+      return;
+    }
+
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["queued"] = true;
+    doc["device"] = req.deviceName;
+    doc["label"] = req.label;
+    doc["key"] = formatApiKeyName(req.key);
+    doc["transport"] = req.transport == ApiCommandTransport::IR ? "ir" : "ble";
+    sendJsonDoc(200, doc);
+  }
+
   void handleApiStatus() {
     touchActivity();
     JsonDocument doc;
@@ -552,9 +920,7 @@ struct WifiManager::Impl {
     doc["config_source"] = configSource.length() > 0 ? configSource : String("Built-in");
     doc["idle_timeout_s"] = idleTimeoutSec;
 
-    String body;
-    serializeJson(doc, body);
-    webServer->send(200, "application/json", body);
+    sendJsonDoc(200, doc);
   }
 
   void startAPMode(bool manual) {
@@ -622,6 +988,9 @@ struct WifiManager::Impl {
     webServer->on("/wifi", HTTP_GET, [this]() { handleWifiSettings(); });
     webServer->on("/wifi/save", HTTP_POST, [this]() { handleWifiSettingsSave(); });
     webServer->on("/api/status", HTTP_GET, [this]() { handleApiStatus(); });
+    webServer->on("/api/devices", HTTP_GET, [this]() { handleApiDevices(); });
+    webServer->on("/api/send", HTTP_POST, [this]() { handleApiSend(); });
+    registerConfigRoutes();
 
     webServer->on("/reboot_ap", HTTP_GET, [this]() {
       touchActivity();
@@ -662,6 +1031,8 @@ struct WifiManager::Impl {
 
   void stopWifi() {
     otaInProgress = false;
+    resetConfigUploadState();
+    sendQueue.clear();
     clearPendingManual();
     stopServers();
     manualApMode = false;
@@ -740,7 +1111,7 @@ void WifiManager::update() {
   const wl_status_t status = WiFi.status();
   const uint32_t now = millis();
 
-  if (!impl_->otaInProgress && !impl_->pendingManualConnect &&
+  if (!impl_->otaInProgress && !impl_->configUploadInProgress && !impl_->pendingManualConnect &&
       (impl_->state == WifiState::CONNECTED || impl_->state == WifiState::AP_MODE ||
        impl_->state == WifiState::DISCONNECTED) &&
       isIdleTimeoutExpired(now, impl_->lastActivityMs, impl_->idleTimeoutSec)) {
@@ -833,6 +1204,18 @@ void WifiManager::update() {
       }
       break;
   }
+}
+
+void WifiManager::setAppHooks(const WifiAppHooks& hooks) {
+  impl_->appHooks = hooks;
+}
+
+void WifiManager::setConfigSource(const char* configSourceLabel) {
+  impl_->configSource = configSourceLabel != nullptr ? configSourceLabel : "";
+}
+
+bool WifiManager::popQueuedCommand(RemoteSendRequest* out) {
+  return impl_->sendQueue.pop(out);
 }
 
 void WifiManager::startAPMode(bool manual) {

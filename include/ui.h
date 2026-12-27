@@ -21,6 +21,7 @@ enum class SettingsItem : size_t {
   AUTO_DIM,
   SCREEN_OFF,
   SOUND,
+  RELOAD_CONFIG,
   COUNT,
 };
 
@@ -52,5 +53,6 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
                      int batteryPct, WifiState wifiState = WifiState::IDLE);
 void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct);
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
-                    const AppPrefs& prefs, bool bleConnected);
+                    const AppPrefs& prefs, bool bleConnected,
+                    const char* configReloadLabel = "");
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);

@@ -162,6 +162,8 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
 .btn:active { transform: scale(0.98); }
 .btn-settings { background: #89b4fa; }
 .btn-settings:hover { background: #b4befe; }
+.btn-config { background: #fab387; }
+.btn-config:hover { background: #f5c2e7; }
 .btn-update { background: #a6e3a1; }
 .btn-update:hover { background: #94e2d5; }
 .btn-reboot-ap { background: #cba6f7; }
@@ -184,6 +186,7 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
     <div class="info-row"><span class="info-key">Config Source</span><span class="info-val">%CONFIG_SOURCE%</span></div>
   </div>
   <a href="/wifi" class="btn btn-settings">Wi-Fi Settings</a>
+  <a href="/config" class="btn btn-config">Config Manager</a>
   <a href="/update" class="btn btn-update">Firmware Update</a>
   <form method="POST" action="/reboot_ap" style="margin: 0;" onsubmit="return submitAction(event, this, 'Reboot device into Access Point (AP) setup mode? Stored settings will NOT be erased.');">
     <button type="submit" class="btn btn-reboot-ap">Reboot to AP Setup Mode</button>
@@ -449,6 +452,302 @@ p { line-height: 1.5; color: #cdd6f4; }
   <div class="ssid-badge">%AP_SSID%</div>
   <p class="hint">Once connected, navigate to <strong>http://192.168.4.1</strong> if the setup portal does not open automatically.</p>
 </div>
+</body>
+</html>
+)rawhtml";
+
+const char WIFI_CONFIG_HTML[] PROGMEM = R"rawhtml(
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cpa-remote Config Manager</title>
+<style>
+body { font-family: 'Inter', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; box-sizing: border-box; }
+.card { background: #181825; border-radius: 12px; padding: 26px; width: 100%; max-width: 640px; box-shadow: 0 8px 30px rgba(0,0,0,0.3); border: 1px solid #313244; }
+.top-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+h2 { color: #f5c2e7; margin: 0 0 4px 0; font-weight: 600; font-size: 22px; }
+.meta { color: #a6adc8; font-size: 13px; margin: 0; }
+.section { margin-top: 20px; padding-top: 16px; border-top: 1px solid #313244; }
+.section-title { color: #89b4fa; font-size: 16px; font-weight: 600; margin: 0 0 10px 0; }
+.status-banner { display: none; border-radius: 6px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; border: 1px solid #313244; background: #11111b; }
+.status-banner.ok { display: block; color: #a6e3a1; border-color: #a6e3a1; }
+.status-banner.err { display: block; color: #f38ba8; border-color: #f38ba8; }
+.status-banner.info { display: block; color: #89b4fa; border-color: #89b4fa; }
+.btn { padding: 10px 14px; border: none; border-radius: 6px; color: #11111b; font-size: 14px; font-weight: bold; cursor: pointer; font-family: inherit; transition: background 0.2s; }
+.btn:disabled { background: #45475a; color: #a6adc8; cursor: not-allowed; }
+.btn-primary { background: #cba6f7; }
+.btn-primary:hover { background: #f5c2e7; }
+.btn-reload { background: #89b4fa; }
+.btn-reload:hover { background: #b4befe; }
+.btn-save { background: #a6e3a1; }
+.btn-save:hover { background: #94e2d5; }
+.btn-danger { background: #f38ba8; }
+.btn-danger:hover { background: #eba0ac; }
+.btn-sm { padding: 6px 10px; font-size: 12px; }
+.btn-chip { background: #313244; color: #cdd6f4; border: 1px solid #45475a; padding: 5px 10px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer; }
+.btn-chip:hover { border-color: #f5c2e7; color: #f5c2e7; }
+.file-list { background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 6px; max-height: 200px; overflow-y: auto; }
+.file-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px; border-bottom: 1px solid #1e1e2e; }
+.file-row:last-child { border-bottom: none; }
+.file-info { min-width: 0; }
+.file-path { font-family: monospace; font-size: 13px; color: #cdd6f4; word-break: break-all; }
+.file-size { font-size: 12px; color: #a6adc8; }
+.file-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.empty-msg { color: #a6adc8; font-size: 13px; padding: 10px; text-align: center; }
+.drop-zone { border: 2px dashed #45475a; border-radius: 8px; padding: 18px 12px; text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
+.drop-zone:hover, .drop-zone.dragover { border-color: #89b4fa; background: #313244; }
+.drop-zone p { margin: 0; color: #a6adc8; font-size: 13px; }
+input[type='file'] { display: none; }
+label { display: block; color: #a6adc8; font-size: 13px; margin-bottom: 6px; }
+input[type='text'], textarea { width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid #45475a; background: #313244; color: #cdd6f4; font-size: 14px; box-sizing: border-box; font-family: monospace; }
+input[type='text']:focus, textarea:focus { outline: none; border-color: #f5c2e7; }
+textarea { min-height: 220px; resize: vertical; line-height: 1.4; margin-top: 8px; }
+.chip-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.action-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+.btn-back { display: block; margin-top: 18px; color: #a6adc8; text-decoration: none; font-size: 14px; text-align: center; }
+.btn-back:hover { color: #cdd6f4; }
+.footer { margin-top: 18px; margin-bottom: 0; font-size: 13px; color: #7f849c; text-align: center; }
+.footer a { color: #89b4fa; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top-row">
+    <div>
+      <h2>Config Manager</h2>
+      <p class="meta" id="meta-line">Loading status...</p>
+    </div>
+    <button type="button" class="btn btn-reload" id="reload-btn">Reload Config</button>
+  </div>
+
+  <div class="status-banner" id="banner"></div>
+
+  <div class="section">
+    <h3 class="section-title">Stored Files</h3>
+    <div class="file-list" id="file-list"><div class="empty-msg">Loading files...</div></div>
+  </div>
+
+  <div class="section">
+    <h3 class="section-title">Upload Config File</h3>
+    <div class="drop-zone" id="drop-zone">
+      <p>Click or drag &amp; drop <code>cpa-remote.json</code> or <code>*.ir</code> / <code>*.json</code> remote file</p>
+      <input type="file" id="file-input" accept=".json,.ir">
+    </div>
+  </div>
+
+  <div class="section">
+    <h3 class="section-title">Create / Edit File</h3>
+    <div class="chip-row">
+      <span style="color:#a6adc8;font-size:12px;">Quick path:</span>
+      <button type="button" class="btn-chip" id="chip-main">/cpa-remote.json</button>
+      <button type="button" class="btn-chip" id="chip-ir">/remotes/custom.ir</button>
+    </div>
+    <label for="editor-path">File Path (<code>/cpa-remote.json</code> or <code>/remotes/&lt;name&gt;.ir|.json</code>)</label>
+    <input type="text" id="editor-path" value="/cpa-remote.json" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
+    <textarea id="editor-content" rows="12" spellcheck="false" placeholder="Paste JSON config or Flipper .ir file content here..."></textarea>
+    <div class="action-row">
+      <button type="button" class="btn btn-save" id="save-btn">Save &amp; Reload</button>
+      <button type="button" class="btn btn-chip" id="clear-btn">Clear Editor</button>
+    </div>
+  </div>
+
+  <a href="/" class="btn-back">&larr; Back to Dashboard</a>
+  <p class="footer">Built for %DEVICE_NAME% | <a href="https://github.com/nicholaswilde/cpa-remote" target="_blank">GitHub</a></p>
+</div>
+<script>
+const banner = document.getElementById('banner');
+const metaLine = document.getElementById('meta-line');
+const fileList = document.getElementById('file-list');
+const editorPath = document.getElementById('editor-path');
+const editorContent = document.getElementById('editor-content');
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+
+function showStatus(kind, msg) {
+  banner.className = 'status-banner ' + kind;
+  banner.textContent = msg;
+}
+
+function updateMeta(data) {
+  const storage = data.storage || 'none';
+  const source = data.config_source || 'builtin';
+  const count = (typeof data.device_count === 'number') ? data.device_count : '?';
+  metaLine.textContent = 'Active: ' + source + ' | Storage: ' + storage + ' | Devices: ' + count;
+}
+
+function renderFiles(files) {
+  fileList.innerHTML = '';
+  if (!files || files.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-msg';
+    empty.textContent = 'No config files found. Upload or create /cpa-remote.json or /remotes/*.ir.';
+    fileList.appendChild(empty);
+    return;
+  }
+  files.forEach(function(item) {
+    const row = document.createElement('div');
+    row.className = 'file-row';
+
+    const info = document.createElement('div');
+    info.className = 'file-info';
+    const pathEl = document.createElement('div');
+    pathEl.className = 'file-path';
+    pathEl.textContent = item.path;
+    const sizeEl = document.createElement('div');
+    sizeEl.className = 'file-size';
+    sizeEl.textContent = item.size + ' bytes';
+    info.appendChild(pathEl);
+    info.appendChild(sizeEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'file-actions';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn btn-primary btn-sm';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', function() { loadFile(item.path); });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-danger btn-sm';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', function() { deleteFile(item.path); });
+
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+    row.appendChild(info);
+    row.appendChild(actions);
+    fileList.appendChild(row);
+  });
+}
+
+function refreshFiles() {
+  return fetch('/config/files')
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      updateMeta(data);
+      renderFiles(data.files || []);
+    })
+    .catch(function() {
+      showStatus('err', 'Failed to fetch config file list.');
+    });
+}
+
+function loadFile(path) {
+  showStatus('info', 'Loading ' + path + '...');
+  fetch('/config/file?path=' + encodeURIComponent(path))
+    .then(function(r) {
+      if (!r.ok) return r.text().then(function(t) { throw new Error(t || r.status); });
+      return r.text();
+    })
+    .then(function(text) {
+      editorPath.value = path;
+      editorContent.value = text;
+      showStatus('ok', 'Loaded ' + path + '.');
+    })
+    .catch(function(err) {
+      showStatus('err', 'Load failed: ' + err.message);
+    });
+}
+
+function deleteFile(path) {
+  if (!confirm('Delete ' + path + ' and reload config?')) return;
+  showStatus('info', 'Deleting ' + path + '...');
+  fetch('/config/file?path=' + encodeURIComponent(path), { method: 'DELETE' })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (!res.ok) throw new Error((res.data && res.data.error) || 'Delete failed');
+      showStatus('ok', 'Deleted ' + path + ' and reloaded (' + res.data.config_source + ').');
+      if (editorPath.value.trim() === path) editorContent.value = '';
+      refreshFiles();
+    })
+    .catch(function(err) {
+      showStatus('err', 'Delete failed: ' + err.message);
+    });
+}
+
+function saveFile() {
+  const path = editorPath.value.trim();
+  const body = editorContent.value;
+  if (!path) {
+    showStatus('err', 'Enter a file path first.');
+    return;
+  }
+  showStatus('info', 'Saving ' + path + '...');
+  fetch('/config/file?path=' + encodeURIComponent(path), {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: body
+  })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (!res.ok) throw new Error((res.data && res.data.error) || 'Save failed');
+      showStatus('ok', 'Saved ' + res.data.path + ' (' + res.data.bytes + ' B) and reloaded.');
+      refreshFiles();
+    })
+    .catch(function(err) {
+      showStatus('err', 'Save failed: ' + err.message);
+    });
+}
+
+function uploadFile(file) {
+  if (!file) return;
+  showStatus('info', 'Uploading ' + file.name + '...');
+  const formData = new FormData();
+  formData.append('file', file, file.name);
+  fetch('/config/upload', { method: 'POST', body: formData })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (!res.ok) throw new Error((res.data && res.data.error) || 'Upload failed');
+      showStatus('ok', 'Uploaded ' + res.data.path + ' (' + res.data.bytes + ' B) and reloaded.');
+      editorPath.value = res.data.path;
+      refreshFiles();
+    })
+    .catch(function(err) {
+      showStatus('err', 'Upload failed: ' + err.message);
+    });
+}
+
+document.getElementById('reload-btn').addEventListener('click', function() {
+  showStatus('info', 'Reloading config...');
+  fetch('/config/reload', { method: 'POST' })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (!res.ok) throw new Error((res.data && res.data.error) || 'Reload failed');
+      showStatus('ok', 'Reloaded active config: ' + res.data.config_source + ' (' + res.data.device_count + ' devices).');
+      refreshFiles();
+    })
+    .catch(function(err) {
+      showStatus('err', 'Reload failed: ' + err.message);
+    });
+});
+
+document.getElementById('save-btn').addEventListener('click', saveFile);
+document.getElementById('clear-btn').addEventListener('click', function() { editorContent.value = ''; });
+document.getElementById('chip-main').addEventListener('click', function() { editorPath.value = '/cpa-remote.json'; });
+document.getElementById('chip-ir').addEventListener('click', function() { editorPath.value = '/remotes/custom.ir'; });
+
+dropZone.addEventListener('click', function() { fileInput.click(); });
+fileInput.addEventListener('change', function(e) {
+  if (e.target.files.length > 0) uploadFile(e.target.files[0]);
+  fileInput.value = '';
+});
+dropZone.addEventListener('dragover', function(e) {
+  e.preventDefault();
+  dropZone.classList.add('dragover');
+});
+dropZone.addEventListener('dragleave', function() { dropZone.classList.remove('dragover'); });
+dropZone.addEventListener('drop', function(e) {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  if (e.dataTransfer.files.length > 0) uploadFile(e.dataTransfer.files[0]);
+});
+
+refreshFiles();
+</script>
 </body>
 </html>
 )rawhtml";
