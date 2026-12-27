@@ -117,6 +117,16 @@ void test_format_brightness_and_timeout_labels() {
   TEST_ASSERT_EQUAL_STRING("15m", buf);
 }
 
+void test_cycle_unknown_preset_and_null_format_buffers() {
+  TEST_ASSERT_EQUAL_UINT8(BRIGHTNESS_PRESETS[0],
+                          cyclePreset(static_cast<uint8_t>(99), BRIGHTNESS_PRESETS, 1));
+  char buf[8];
+  formatBrightnessLabel(128, nullptr, 0);
+  formatBrightnessLabel(128, buf, 0);
+  formatTimeoutLabel(30, nullptr, 0);
+  formatTimeoutLabel(30, buf, 0);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -129,5 +139,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_idle_timeout_expiry_and_u32_wraparound);
   RUN_TEST(test_evaluate_display_power_transitions_and_precedence);
   RUN_TEST(test_format_brightness_and_timeout_labels);
+  RUN_TEST(test_cycle_unknown_preset_and_null_format_buffers);
   return UNITY_END();
 }

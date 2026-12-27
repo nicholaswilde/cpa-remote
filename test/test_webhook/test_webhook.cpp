@@ -143,6 +143,87 @@ void test_parse_now_playing_and_format_status() {
   TEST_ASSERT_EQUAL_STRING("Err: Plex", status);
 }
 
+void test_parse_http_url_error_and_default_path_edges() {
+  ParsedHttpUrl parsed;
+  std::string err;
+
+  TEST_ASSERT_FALSE(parseHttpUrl("http://", &parsed, &err));
+  TEST_ASSERT_EQUAL_STRING("Missing host", err.c_str());
+
+  TEST_ASSERT_TRUE(parseHttpUrl("http://host.local:8080", &parsed, &err));
+  TEST_ASSERT_EQUAL_STRING("host.local", parsed.host.c_str());
+  TEST_ASSERT_EQUAL_UINT16(8080, parsed.port);
+  TEST_ASSERT_EQUAL_STRING("/", parsed.path.c_str());
+
+  TEST_ASSERT_FALSE(parseHttpUrl("http://host.local:/path", &parsed, &err));
+  TEST_ASSERT_EQUAL_STRING("Invalid port", err.c_str());
+  TEST_ASSERT_FALSE(parseHttpUrl("http://host.local:123456/path", &parsed, &err));
+  TEST_ASSERT_EQUAL_STRING("Invalid port", err.c_str());
+
+  TEST_ASSERT_FALSE(parseHttpUrl("http://:80/path", &parsed, &err));
+  TEST_ASSERT_EQUAL_STRING("Missing host", err.c_str());
+  TEST_ASSERT_FALSE(parseHttpUrl("http://bad host/path", &parsed, &err));
+  TEST_ASSERT_EQUAL_STRING("Invalid host", err.c_str());
+
+  TEST_ASSERT_FALSE(webhook_detail::equalsCi("abc", "abd"));
+  TEST_ASSERT_EQUAL_STRING("abcde", webhook_detail::sanitizeAsciiSingleLine("abcdefgh", 5).c_str());
+}
+
+void test_build_request_and_parse_http_response_edges() {
+  ParsedHttpUrl parsed;
+  TEST_ASSERT_TRUE(parseHttpUrl("http://192.168.1.50:8123/api/test", &parsed));
+
+  const std::string req = buildHttp11Request(parsed, "HACK", "hi", "text/plain", {});
+  TEST_ASSERT_NOT_NULL(strstr(req.c_str(), "POST /api/test HTTP/1.1\r\n"));
+  TEST_ASSERT_NOT_NULL(strstr(req.c_str(), "Content-Type: text/plain\r\n"));
+
+  TEST_ASSERT_EQUAL_INT(-1, parseHttpStatusCode("HTTP/1.1"));
+  TEST_ASSERT_EQUAL_INT(-1, parseHttpStatusCode("HTTP/1.1 ABC OK"));
+
+  std::string decoded;
+  TEST_ASSERT_FALSE(decodeChunkedBody("0\r\n\r\n", nullptr));
+  TEST_ASSERT_TRUE(decodeChunkedBody("a\n0123456789\n0\n\n", &decoded));
+  TEST_ASSERT_EQUAL_STRING("0123456789", decoded.c_str());
+  TEST_ASSERT_FALSE(decodeChunkedBody("5", &decoded));
+  TEST_ASSERT_FALSE(decodeChunkedBody("\r\n", &decoded));
+  TEST_ASSERT_FALSE(decodeChunkedBody("g\r\n", &decoded));
+  TEST_ASSERT_FALSE(decodeChunkedBody("ffffff\r\n", &decoded));
+  TEST_ASSERT_FALSE(decodeChunkedBody("1\r\naX0\r\n\r\n", &decoded));
+  TEST_ASSERT_FALSE(decodeChunkedBody("1\r\na\r\n", &decoded));
+
+  ParsedHttpResponse resp;
+  TEST_ASSERT_FALSE(parseHttpResponse("HTTP/1.1 200 OK\r\n\r\n", nullptr));
+  TEST_ASSERT_FALSE(parseHttpResponse("", &resp));
+  TEST_ASSERT_FALSE(parseHttpResponse("HTTP/1.1 200 OK", &resp));
+  TEST_ASSERT_FALSE(parseHttpResponse("HTTP/1.1 ABC OK\r\n\r\n", &resp));
+  TEST_ASSERT_TRUE(parseHttpResponse("HTTP/1.1 200 OK\r\nNoColonLine\nX-A: 1\n\nbody", &resp));
+  TEST_ASSERT_EQUAL_INT(200, resp.statusCode);
+  TEST_ASSERT_EQUAL_STRING("body", resp.body.c_str());
+  TEST_ASSERT_FALSE(parseHttpResponse(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nbadchunk", &resp));
+}
+
+void test_now_playing_all_fallback_branches() {
+  std::string summary;
+  TEST_ASSERT_FALSE(parseNowPlayingJson(R"({"state":"playing"})", nullptr));
+  TEST_ASSERT_FALSE(parseNowPlayingJson("", &summary));
+
+  TEST_ASSERT_TRUE(parseNowPlayingJson(R"({"attributes":{"app_name":"Plex"}})", &summary));
+  TEST_ASSERT_EQUAL_STRING("Plex", summary.c_str());
+
+  TEST_ASSERT_TRUE(parseNowPlayingJson(R"({"title":"Song","artist":"Band"})", &summary));
+  TEST_ASSERT_EQUAL_STRING("Song - Band", summary.c_str());
+
+  TEST_ASSERT_TRUE(parseNowPlayingJson(R"({"title":"Only Title"})", &summary));
+  TEST_ASSERT_EQUAL_STRING("Only Title", summary.c_str());
+
+  TEST_ASSERT_TRUE(parseNowPlayingJson(R"({"text":"Playing TV"})", &summary));
+  TEST_ASSERT_EQUAL_STRING("Playing TV", summary.c_str());
+
+  TEST_ASSERT_FALSE(parseNowPlayingJson(R"({"state":"playing"})", &summary));
+  TEST_ASSERT_FALSE(parseNowPlayingJson(R"({"state":"playing","title":"\r\n"})", &summary));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -154,5 +235,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_build_http11_request);
   RUN_TEST(test_parse_http_response_and_chunked);
   RUN_TEST(test_parse_now_playing_and_format_status);
+  RUN_TEST(test_parse_http_url_error_and_default_path_edges);
+  RUN_TEST(test_build_request_and_parse_http_response_edges);
+  RUN_TEST(test_now_playing_all_fallback_branches);
   return UNITY_END();
 }

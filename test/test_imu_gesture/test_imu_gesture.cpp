@@ -103,6 +103,45 @@ void test_flip_mute_inverted_z_auto_calibration() {
   TEST_ASSERT_EQUAL(ImuGestureEvent::FLIP_MUTE, det.update(0.0f, 0.0f, 0.98f, t, false, false, true));
 }
 
+void test_calibration_threshold_and_flip_cooldown() {
+  ImuGestureDetector det;
+  // Below threshold does not alter sign
+  det.noteFaceUpSample(0.2f);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f, det.faceUpZSign());
+  det.noteFaceUpSample(-0.9f);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -1.0f, det.faceUpZSign());
+  det.noteFaceUpSample(0.9f);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f, det.faceUpZSign());
+
+  // Baseline starting face-down stays disarmed until face-up re-arms
+  TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, -0.95f, 0, true, false, true));
+  for (uint32_t t = 100; t <= 500; t += 100) {
+    TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, -0.95f, t, true, false, true));
+  }
+
+  // Re-arm face-up, trigger first flip-mute, then re-arm & attempt second inside cooldown
+  TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, 0.95f, 600, false, false, true));
+  TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, 0.95f, 700, false, false, true));
+  for (uint8_t i = 0; i < IMU_FLIP_DOWN_SAMPLES - 1; ++i) {
+    TEST_ASSERT_EQUAL(ImuGestureEvent::NONE,
+                      det.update(0.0f, 0.0f, -0.95f, 800 + i * 100, false, false, true));
+  }
+  TEST_ASSERT_EQUAL(ImuGestureEvent::FLIP_MUTE,
+                    det.update(0.0f, 0.0f, -0.95f, 800 + (IMU_FLIP_DOWN_SAMPLES - 1) * 100,
+                               false, false, true));
+
+  // Re-arm and flip immediately -> suppressed by IMU_FLIP_COOLDOWN_MS
+  uint32_t t = 1200;
+  TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, 0.95f, t, false, false, true));
+  t += 100;
+  TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, 0.95f, t, false, false, true));
+  t += 100;
+  for (uint8_t i = 0; i < IMU_FLIP_DOWN_SAMPLES; ++i) {
+    TEST_ASSERT_EQUAL(ImuGestureEvent::NONE, det.update(0.0f, 0.0f, -0.95f, t, false, false, true));
+    t += 100;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -113,5 +152,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_pickup_wake_requires_sustained_motion_and_respects_cooldown_and_wrap);
   RUN_TEST(test_flip_mute_arm_trigger_disarm_and_rearm);
   RUN_TEST(test_flip_mute_inverted_z_auto_calibration);
+  RUN_TEST(test_calibration_threshold_and_flip_cooldown);
   return UNITY_END();
 }

@@ -9,6 +9,8 @@
 #include "config_loader.h"
 #include "devices.h"
 #include "macro_runner.h"
+#include "web_api_utils.h"
+#include "webhook_utils.h"
 
 namespace {
 
@@ -793,6 +795,289 @@ void test_wave8_webhooks_now_playing_and_stt_json() {
   TEST_ASSERT_EQUAL_STRING("ok", cfg.devices[3].commands[0].macroSteps[1].webhook.body.c_str());
 }
 
+void test_enum_labels_and_native_storage_stubs() {
+  TEST_ASSERT_EQUAL_STRING("SD", configSourceLabel(ConfigSource::SD_CARD));
+  TEST_ASSERT_EQUAL_STRING("FS", configSourceLabel(ConfigSource::LITTLEFS));
+  TEST_ASSERT_EQUAL_STRING("", configSourceLabel(ConfigSource::BUILTIN));
+
+  TEST_ASSERT_EQUAL_STRING("sd", configSourceName(ConfigSource::SD_CARD));
+  TEST_ASSERT_EQUAL_STRING("littlefs", configSourceName(ConfigSource::LITTLEFS));
+  TEST_ASSERT_EQUAL_STRING("builtin", configSourceName(ConfigSource::BUILTIN));
+
+  TEST_ASSERT_EQUAL_STRING("sd", configStorageName(ConfigStorageTarget::SD_CARD));
+  TEST_ASSERT_EQUAL_STRING("littlefs", configStorageName(ConfigStorageTarget::LITTLEFS));
+  TEST_ASSERT_EQUAL_STRING("none", configStorageName(ConfigStorageTarget::NONE));
+
+  TEST_ASSERT_EQUAL_STRING("NEC", irProtocolName(IrProtocol::NEC));
+  TEST_ASSERT_EQUAL_STRING("SAMSUNG", irProtocolName(IrProtocol::SAMSUNG));
+  TEST_ASSERT_EQUAL_STRING("SONY", irProtocolName(IrProtocol::SONY));
+  TEST_ASSERT_EQUAL_STRING("LG", irProtocolName(IrProtocol::LG));
+  TEST_ASSERT_EQUAL_STRING("RC5", irProtocolName(IrProtocol::RC5));
+  TEST_ASSERT_EQUAL_STRING("RC6", irProtocolName(IrProtocol::RC6));
+  TEST_ASSERT_EQUAL_STRING("PANASONIC", irProtocolName(IrProtocol::PANASONIC));
+  TEST_ASSERT_EQUAL_STRING("JVC", irProtocolName(IrProtocol::JVC));
+  TEST_ASSERT_EQUAL_STRING("DENON", irProtocolName(IrProtocol::DENON));
+  TEST_ASSERT_EQUAL_STRING("SHARP", irProtocolName(IrProtocol::SHARP));
+  TEST_ASSERT_EQUAL_STRING("RAW", irProtocolName(IrProtocol::RAW));
+  TEST_ASSERT_EQUAL_STRING("NEC", irProtocolName(static_cast<IrProtocol>(99)));
+
+  TEST_ASSERT_EQUAL_CHAR(0, parseKeySpec(nullptr));
+
+  const ConfigFileList files = listConfigFiles();
+  TEST_ASSERT_EQUAL(ConfigStorageTarget::NONE, files.storage);
+  TEST_ASSERT_TRUE(files.files.empty());
+
+  std::string content;
+  ConfigStorageTarget target = ConfigStorageTarget::SD_CARD;
+  TEST_ASSERT_FALSE(readConfigFile("/cpa-remote.json", nullptr, &target));
+  TEST_ASSERT_FALSE(readConfigFile("/cpa-remote.json", &content, &target));
+  TEST_ASSERT_EQUAL(ConfigStorageTarget::NONE, target);
+
+  std::string err;
+  TEST_ASSERT_FALSE(writeConfigFile("/bad/path.txt", "x", &target, &err));
+  TEST_ASSERT_EQUAL_STRING("Invalid config path", err.c_str());
+  TEST_ASSERT_FALSE(writeConfigFile("/bad/path.txt", "x", nullptr, nullptr));
+
+  const std::string oversized(MAX_CONFIG_FILE_BYTES + 1, 'a');
+  TEST_ASSERT_FALSE(writeConfigFile("/cpa-remote.json", oversized, &target, &err));
+  TEST_ASSERT_EQUAL_STRING("File exceeds 64 KB limit", err.c_str());
+  TEST_ASSERT_FALSE(writeConfigFile("/cpa-remote.json", oversized, nullptr, nullptr));
+
+  target = ConfigStorageTarget::SD_CARD;
+  TEST_ASSERT_FALSE(writeConfigFile("/cpa-remote.json", "{}", &target, &err));
+  TEST_ASSERT_EQUAL(ConfigStorageTarget::NONE, target);
+  TEST_ASSERT_EQUAL_STRING("Storage unavailable in native build", err.c_str());
+  TEST_ASSERT_FALSE(writeConfigFile("/cpa-remote.json", "{}", nullptr, nullptr));
+
+  TEST_ASSERT_FALSE(deleteConfigFile("/bad/path.txt", &target, &err));
+  TEST_ASSERT_EQUAL_STRING("Invalid config path", err.c_str());
+  TEST_ASSERT_FALSE(deleteConfigFile("/bad/path.txt", nullptr, nullptr));
+
+  target = ConfigStorageTarget::SD_CARD;
+  TEST_ASSERT_FALSE(deleteConfigFile("/cpa-remote.json", &target, &err));
+  TEST_ASSERT_EQUAL(ConfigStorageTarget::NONE, target);
+  TEST_ASSERT_EQUAL_STRING("Storage unavailable in native build", err.c_str());
+  TEST_ASSERT_FALSE(deleteConfigFile("/cpa-remote.json", nullptr, nullptr));
+}
+
+void test_flipper_ir_auto_keys_and_edge_cases() {
+  Device dev;
+  TEST_ASSERT_FALSE(parseFlipperIrText(nullptr, "/remotes/x.ir", &dev));
+  TEST_ASSERT_FALSE(
+      parseFlipperIrText("Filetype: IR signals file\nVersion: 1\n", "/remotes/x.ir", nullptr));
+  TEST_ASSERT_FALSE(parseFlipperIrText("Filetype: Wrong\nVersion: 1\n", "/remotes/x.ir", &dev));
+
+  const char* kAutoIr =
+      "Filetype: IR signals file\n"
+      "Version: 1\n"
+      "line without colon ignored\n"
+      "#\n"
+      "name: Vol+\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 01 00 00 00\n"
+      "#\n"
+      "name: Vol-Down\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 02 00 00 00\n"
+      "#\n"
+      "name: Vol-\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 03 00 00 00\n"
+      "#\n"
+      "name: Mute\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 04 00 00 00\n"
+      "#\n"
+      "name: Up\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 05 00 00 00\n"
+      "#\n"
+      "name: Down\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 06 00 00 00\n"
+      "#\n"
+      "name: Left\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 07 00 00 00\n"
+      "#\n"
+      "name: Right\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 08 00 00 00\n"
+      "#\n"
+      "name: OK\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 09 00 00 00\n"
+      "#\n"
+      "name: Play\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 0A 00 00 00\n"
+      "#\n"
+      "name: Menu\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 0B 00 00 00\n"
+      "#\n"
+      "name: Home\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 0C 00 00 00\n"
+      "#\n"
+      "name: Input\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 0D 00 00 00\n"
+      "#\n"
+      "name: Ch+\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 0E 00 00 00\n"
+      "#\n"
+      "name: Ch-\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 0F 00 00 00\n"
+      "#\n"
+      "name: 5\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 10 00 00 00\n"
+      "#\n"
+      "name: BadShort\ntype: parsed\nprotocol: NEC\naddress: 04 00\ncommand: 11 00 00 00\n"
+      "#\n"
+      "name: BadHex\ntype: parsed\nprotocol: NEC\naddress: 1FF 00 00 00\ncommand: 12 00 00 00\n"
+      "#\n"
+      "name: BadProto\ntype: parsed\nprotocol: UNKNOWN_PROTO\naddress: 04 00 00 00\ncommand: 13 00 00 00\n"
+      "#\n"
+      "name: RawTrail\ntype: raw\nfrequency: 38000\ndata: 9000 4500 abc 560   \n"
+      "#\n"
+      "name: RawSpace\ntype: raw\nfrequency: 38000\ndata: 9000 4500   \n";
+
+  Device autoDev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(kAutoIr, "/remotes/auto.ir", &autoDev));
+  TEST_ASSERT_EQUAL_CHAR('=', findCmdByLabel(autoDev, "Vol+")->key);
+  TEST_ASSERT_EQUAL_CHAR('-', findCmdByLabel(autoDev, "Vol-")->key);
+  TEST_ASSERT_EQUAL_CHAR('m', findCmdByLabel(autoDev, "Mute")->key);
+  TEST_ASSERT_EQUAL_CHAR(';', findCmdByLabel(autoDev, "Up")->key);
+  TEST_ASSERT_EQUAL_CHAR('.', findCmdByLabel(autoDev, "Down")->key);
+  TEST_ASSERT_EQUAL_CHAR(',', findCmdByLabel(autoDev, "Left")->key);
+  TEST_ASSERT_EQUAL_CHAR('/', findCmdByLabel(autoDev, "Right")->key);
+  TEST_ASSERT_EQUAL_CHAR('\n', findCmdByLabel(autoDev, "OK")->key);
+  TEST_ASSERT_EQUAL_CHAR(' ', findCmdByLabel(autoDev, "Play")->key);
+  TEST_ASSERT_EQUAL_CHAR('\b', findCmdByLabel(autoDev, "Menu")->key);
+  TEST_ASSERT_EQUAL_CHAR('h', findCmdByLabel(autoDev, "Home")->key);
+  TEST_ASSERT_EQUAL_CHAR('i', findCmdByLabel(autoDev, "Input")->key);
+  TEST_ASSERT_EQUAL_CHAR(']', findCmdByLabel(autoDev, "Ch+")->key);
+  TEST_ASSERT_EQUAL_CHAR('[', findCmdByLabel(autoDev, "Ch-")->key);
+  TEST_ASSERT_EQUAL_CHAR('5', findCmdByLabel(autoDev, "5")->key);
+  TEST_ASSERT_NULL(findCmdByLabel(autoDev, "BadShort"));
+  TEST_ASSERT_NULL(findCmdByLabel(autoDev, "BadHex"));
+  TEST_ASSERT_NULL(findCmdByLabel(autoDev, "BadProto"));
+  TEST_ASSERT_NOT_NULL(findCmdByLabel(autoDev, "RawTrail"));
+  TEST_ASSERT_EQUAL_UINT32(2, findCmdByLabel(autoDev, "RawTrail")->rawData.size());
+  TEST_ASSERT_NOT_NULL(findCmdByLabel(autoDev, "RawSpace"));
+  TEST_ASSERT_EQUAL_UINT32(2, findCmdByLabel(autoDev, "RawSpace")->rawData.size());
+
+  // Exhaust fallback key pool with >60 distinct unmapped buttons
+  std::string many = "Filetype: IR signals file\nVersion: 1\n";
+  for (int i = 0; i < 70; ++i) {
+    char buf[160];
+    snprintf(buf, sizeof(buf),
+             "#\nname: Btn%d\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: %02X 00 00 00\n",
+             i, static_cast<unsigned>(i));
+    many += buf;
+  }
+  Device fullDev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(many.c_str(), "/remotes/full.ir", &fullDev));
+  TEST_ASSERT_GREATER_THAN_UINT32(0, fullDev.commands.size());
+  TEST_ASSERT_LESS_THAN_UINT32(70, fullDev.commands.size());
+}
+
+void test_json_validation_limits_and_edge_cases() {
+  LoadedConfig emptyCfg;
+  TEST_ASSERT_FALSE(parseConfigJsonText(R"({"include_defaults":false,"devices":[]})", &emptyCfg));
+
+  std::string rawArr = "[";
+  for (size_t i = 0; i < 520; ++i) {
+    if (i > 0) {
+      rawArr += ",";
+    }
+    rawArr += "500";
+  }
+  rawArr += "]";
+
+  std::string stepsArr = "[";
+  for (size_t i = 0; i < 18; ++i) {
+    if (i > 0) {
+      stepsArr += ",";
+    }
+    if (i == 0) {
+      stepsArr += R"({"label":"BadWH","webhook":{"url":""}})";
+    } else {
+      stepsArr += R"({"device":"TV","label":"OK","delay_ms":10})";
+    }
+  }
+  stepsArr += "]";
+
+  const std::string longBody(MAX_WEBHOOK_BODY_LEN + 10, 'x');
+  const std::string json =
+      std::string(R"({
+        "include_defaults": false,
+        "devices": [
+          {"name": "", "mode": "ir", "commands": []},
+          {
+            "name": "EdgeTV",
+            "mode": "ir",
+            "color": "notacolor",
+            "commands": [
+              {"key": "a", "label": "", "protocol": "NEC", "code": "0x20DF10EF"},
+              {"key": "b", "label": "NegInt", "protocol": "NEC", "code": -5},
+              {"key": "c", "label": "NegStr", "protocol": "NEC", "code": "-1"},
+              {"key": "d", "label": "SpaceOk", "protocol": "NEC", "code": "123  "},
+              {"key": "e", "label": "TrailJunk", "protocol": "NEC", "code": "123abc"},
+              {"key": "f", "label": "NonDigit", "protocol": "NEC", "code": "xyz"},
+              {"key": "g", "label": "PosInt", "protocol": "NEC", "code": 42},
+              {"key": "r", "label": "LongRaw", "protocol": "RAW", "raw": )") +
+      rawArr +
+      R"(}
+            ]
+          },
+          {
+            "name": "EdgeWH",
+            "mode": "webhook",
+            "commands": [
+              {"key": "1", "label": "EmptyUrl", "url": ""},
+              {"key": "2", "label": "TooLong", "url": "http://192.168.1.50/a", "body": ")" +
+      longBody +
+      R"("},
+              {
+                "key": "3",
+                "label": "ValidCT",
+                "url": "http://192.168.1.50/ok",
+                "content_type": "text/plain",
+                "body": "hi",
+                "headers": {
+                  "X-1": "1",
+                  "X-Null": null,
+                  "X-2": "2",
+                  "X-3": "3",
+                  "X-4": "4",
+                  "X-5": "5"
+                }
+              },
+              {
+                "key": "4",
+                "label": "BadCT",
+                "url": "http://192.168.1.50/ct",
+                "content_type": "text/plain\r\nBad: 1"
+              }
+            ]
+          },
+          {
+            "name": "EdgeMacro",
+            "mode": "macro",
+            "commands": [
+              {"key": "m", "label": "ManySteps", "steps": )" +
+      stepsArr +
+      R"(}
+            ]
+          }
+        ]
+      })";
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(json.c_str(), &cfg));
+  TEST_ASSERT_EQUAL_UINT32(3, cfg.devices.size());
+
+  const Device& tv = cfg.devices[0];
+  TEST_ASSERT_EQUAL_STRING("EdgeTV", tv.name.c_str());
+  TEST_ASSERT_NOT_NULL(findCmdByLabel(tv, "SpaceOk"));
+  TEST_ASSERT_EQUAL_UINT64(123, findCmdByLabel(tv, "SpaceOk")->code);
+  TEST_ASSERT_NOT_NULL(findCmdByLabel(tv, "PosInt"));
+  TEST_ASSERT_EQUAL_UINT64(42, findCmdByLabel(tv, "PosInt")->code);
+  TEST_ASSERT_EQUAL_UINT64(0, findCmdByLabel(tv, "NegInt")->code);
+  TEST_ASSERT_EQUAL_UINT64(0, findCmdByLabel(tv, "NegStr")->code);
+  TEST_ASSERT_EQUAL_UINT64(0, findCmdByLabel(tv, "TrailJunk")->code);
+  TEST_ASSERT_EQUAL_UINT64(0, findCmdByLabel(tv, "NonDigit")->code);
+  TEST_ASSERT_NOT_NULL(findCmdByLabel(tv, "LongRaw"));
+  TEST_ASSERT_EQUAL_UINT32(512, findCmdByLabel(tv, "LongRaw")->rawData.size());
+
+  const Device& wh = cfg.devices[1];
+  TEST_ASSERT_NULL(findCmdByLabel(wh, "EmptyUrl"));
+  TEST_ASSERT_NULL(findCmdByLabel(wh, "TooLong"));
+  const IrCommand* validCt = findCmdByLabel(wh, "ValidCT");
+  TEST_ASSERT_NOT_NULL(validCt);
+  TEST_ASSERT_EQUAL_STRING("text/plain", validCt->webhook.contentType.c_str());
+  TEST_ASSERT_EQUAL_UINT32(MAX_WEBHOOK_HEADERS, validCt->webhook.headers.size());
+  const IrCommand* badCt = findCmdByLabel(wh, "BadCT");
+  TEST_ASSERT_NOT_NULL(badCt);
+  TEST_ASSERT_TRUE(badCt->webhook.contentType.empty());
+
+  const Device& macro = cfg.devices[2];
+  TEST_ASSERT_EQUAL_UINT32(MAX_MACRO_STEPS, macro.commands[0].macroSteps.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -812,5 +1097,8 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave6_apple_tv_learned_preset);
   RUN_TEST(test_wave7_multi_host_ble_slots_json);
   RUN_TEST(test_wave8_webhooks_now_playing_and_stt_json);
+  RUN_TEST(test_enum_labels_and_native_storage_stubs);
+  RUN_TEST(test_flipper_ir_auto_keys_and_edge_cases);
+  RUN_TEST(test_json_validation_limits_and_edge_cases);
   return UNITY_END();
 }

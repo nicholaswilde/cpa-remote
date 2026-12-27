@@ -199,6 +199,25 @@ void test_wave8_macro_webhook_step() {
   TEST_ASSERT_EQUAL(MacroTickResult::COMPLETED, runner.tick(300, &out, &num, &total));
 }
 
+void test_noop_step_and_null_output_pointers() {
+  MacroStep noop;
+  MacroStep hold;
+  hold.key = 'h';
+  hold.holdMs = 100;
+
+  MacroRunner runner;
+  runner.start("Noop", "Act", {noop, hold}, 0);
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_START, runner.tick(0, nullptr, nullptr, nullptr));
+  TEST_ASSERT_EQUAL(MacroTickResult::HOLD_RELEASE, runner.tick(100, nullptr, nullptr, nullptr));
+  TEST_ASSERT_EQUAL(MacroTickResult::COMPLETED, runner.tick(500, nullptr, nullptr, nullptr));
+
+  MacroStep tap;
+  tap.key = 'p';
+  runner.start("Tap", "Act", {tap}, 0);
+  TEST_ASSERT_EQUAL(MacroTickResult::RUN_STEP, runner.tick(0, nullptr, nullptr, nullptr));
+  TEST_ASSERT_EQUAL(MacroTickResult::COMPLETED, runner.tick(500, nullptr, nullptr, nullptr));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -211,5 +230,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave6_macro_hold_and_text);
   RUN_TEST(test_wave6_macro_hold_cap_and_abort);
   RUN_TEST(test_wave8_macro_webhook_step);
+  RUN_TEST(test_noop_step_and_null_output_pointers);
   return UNITY_END();
 }

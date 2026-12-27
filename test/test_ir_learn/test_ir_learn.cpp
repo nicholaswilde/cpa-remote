@@ -82,6 +82,45 @@ void test_build_learned_remote_path() {
   TEST_ASSERT_FALSE(buildLearnedRemotePath("", &out));
 }
 
+void test_validation_guards_and_path_truncation() {
+  CapturedIrSignal sig;
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::NEC, 0x20DF10EFULL, 32, nullptr));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::NEC, 0x20DF10EFULL, 16, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::SAMSUNG, 0xE0E040BFULL, 16, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::SAMSUNG, 0xE0E040BEULL, 32, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::SONY, 0xA90ULL, 16, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::LG, 0x0400088ULL, 32, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::RC5, 0x00CULL, 16, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::PANASONIC, 0x40040538BC81ULL, 32, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::PANASONIC, 0x40040538BC81ULL ^ (1ULL << 24),
+                                           48, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::JVC, 0xC0E8ULL, 32, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::DENON, 0x1210ULL, 16, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::DENON, 0x1211ULL, 15, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::SHARP, 0x41A2ULL, 16, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::SHARP, 0x41A0ULL, 15, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(IrProtocol::RAW, 0, 0, &sig));
+  TEST_ASSERT_FALSE(encodeDecodedToFlipper(static_cast<IrProtocol>(99), 0, 0, &sig));
+
+  TEST_ASSERT_FALSE(buildRawCapturedSignal(nullptr, 0, 38000, &sig));
+  const uint16_t zeros[] = {0, 0};
+  TEST_ASSERT_FALSE(buildRawCapturedSignal(zeros, 2, 38000, &sig));
+
+  TEST_ASSERT_FALSE(buildLearnedRemotePath("tv", nullptr));
+  std::string out;
+  TEST_ASSERT_TRUE(
+      buildLearnedRemotePath("a_very_long_remote_device_name_exceeding_32_chars", &out));
+  TEST_ASSERT_EQUAL_STRING("/remotes/a_very_long_remote_device_name_e.ir", out.c_str());
+  TEST_ASSERT_TRUE(buildLearnedRemotePath("living_room---", &out));
+  TEST_ASSERT_EQUAL_STRING("/remotes/living_room.ir", out.c_str());
+
+  IrCommand cmd;
+  TEST_ASSERT_FALSE(capturedSignalToIrCommand(sig, nullptr));
+  CapturedIrSignal emptyRaw;
+  emptyRaw.isParsed = false;
+  TEST_ASSERT_FALSE(capturedSignalToIrCommand(emptyRaw, &cmd));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -91,5 +130,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_encode_and_roundtrip_all_protocols);
   RUN_TEST(test_raw_fallback_and_edge_cases);
   RUN_TEST(test_build_learned_remote_path);
+  RUN_TEST(test_validation_guards_and_path_truncation);
   return UNITY_END();
 }

@@ -57,6 +57,16 @@ void test_derive_ble_slot_static_addr() {
     TEST_ASSERT_TRUE(isValidStaticRandomAddr(outZ));
     TEST_ASSERT_TRUE(isValidStaticRandomAddr(outF));
   }
+  // Exact eFuse MACs whose XORed slot-0 static address hits allZero and allOne guards
+  const uint8_t forceZeroMac[6] = {0x00, 0x00, 0x00, 0x5A, 0x00, 0xA5};
+  const uint8_t forceOneMac[6] = {0xFF, 0xFF, 0xFF, 0xA5, 0xFF, 0x5A};
+  uint8_t forcedOut[6] = {};
+  deriveBleSlotStaticAddr(forceZeroMac, 0, forcedOut);
+  TEST_ASSERT_TRUE(isValidStaticRandomAddr(forcedOut));
+  TEST_ASSERT_EQUAL_HEX8(0x55, forcedOut[0]);
+  deriveBleSlotStaticAddr(forceOneMac, 0, forcedOut);
+  TEST_ASSERT_TRUE(isValidStaticRandomAddr(forcedOut));
+  TEST_ASSERT_EQUAL_HEX8(0xAA, forcedOut[0]);
 }
 
 void test_format_ble_slot_adv_name_and_badge() {
@@ -77,6 +87,8 @@ void test_format_ble_slot_adv_name_and_badge() {
   TEST_ASSERT_EQUAL_UINT(MAX_BLE_ADV_NAME_LEN, longCustom.size());
 
   char badge[4] = {};
+  formatBleSlotBadge(0, nullptr, 0);
+  formatBleSlotBadge(0, badge, 0);
   formatBleSlotBadge(0, badge, sizeof(badge));
   TEST_ASSERT_EQUAL_STRING("S1", badge);
   formatBleSlotBadge(1, badge, sizeof(badge));

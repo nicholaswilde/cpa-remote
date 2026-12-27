@@ -91,6 +91,7 @@ std::string normalizeName(const std::string& input) {
   return out;
 }
 
+#ifdef ARDUINO
 bool endsWithIgnoreCase(const std::string& text, const char* suffix) {
   const size_t suffixLen = strlen(suffix);
   if (text.size() < suffixLen) {
@@ -105,6 +106,7 @@ bool endsWithIgnoreCase(const std::string& text, const char* suffix) {
   }
   return true;
 }
+#endif
 
 std::string stemFromPath(const std::string& path) {
   const size_t slash = path.find_last_of('/');

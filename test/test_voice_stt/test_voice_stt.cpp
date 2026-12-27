@@ -118,6 +118,26 @@ void test_sanitize_and_parse_stt_response() {
   TEST_ASSERT_EQUAL_STRING("No speech", err.c_str());
 }
 
+void test_voice_stt_null_and_error_guards() {
+  buildStreamingWavHeader(nullptr, 16000, 1, 16);
+
+  const std::string customModel = buildSttMultipartPrefix("whisper-large-v3");
+  TEST_ASSERT_NOT_NULL(strstr(customModel.c_str(), "whisper-large-v3"));
+  const std::string badModel = buildSttMultipartPrefix("bad\nmodel");
+  TEST_ASSERT_NOT_NULL(strstr(badModel.c_str(), VOICE_DEFAULT_MODEL));
+
+  char buf[8];
+  TEST_ASSERT_EQUAL_UINT32(0, formatHttpChunkHeader(16, nullptr, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, formatHttpChunkHeader(16, buf, 0));
+
+  TEST_ASSERT_TRUE(sanitizeSttTranscript("   \r\n\t  ").empty());
+
+  std::string transcript;
+  std::string err;
+  TEST_ASSERT_FALSE(parseSttResponseBody(0, "", &transcript, &err));
+  TEST_ASSERT_EQUAL_STRING("Bad HTTP", err.c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -128,5 +148,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_stt_request_headers_and_multipart);
   RUN_TEST(test_pcm_level_pct);
   RUN_TEST(test_sanitize_and_parse_stt_response);
+  RUN_TEST(test_voice_stt_null_and_error_guards);
   return UNITY_END();
 }

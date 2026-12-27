@@ -87,3 +87,68 @@ def test_build_release_notes_initial_release_url() -> None:
         in notes
     )
     assert "Special Thanks" not in notes
+
+
+def test_resolve_range_and_main(monkeypatch, capsys) -> None:
+    import subprocess
+
+    tags = "v0.3.0\nv0.2.0\nv0.1.0"
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str]) -> str:
+        calls.append(args)
+        if args[:2] == ["git", "tag"]:
+            return tags
+        if args[:2] == ["git", "log"]:
+            return "- feat: add coverage"
+        if args[:3] == ["gh", "release", "edit"]:
+            return "https://github.com/nicholaswilde/cpa-remote/releases/tag/v0.3.0"
+        return ""
+
+    monkeypatch.setattr(release_summary, "run_cmd", fake_run)
+
+    # Explicit range & single tag resolution
+    assert release_summary.resolve_range("v0.1.0..v0.2.0") == ("v0.1.0..v0.2.0", "v0.2.0")
+    assert release_summary.resolve_range("v0.2.0") == ("v0.1.0..v0.2.0", "v0.2.0")
+    assert release_summary.resolve_range("v0.1.0") == ("v0.1.0", "v0.1.0")
+    assert release_summary.resolve_range("HEAD~3") == ("HEAD~3", "v0.3.0")
+    assert release_summary.resolve_range(None) == ("v0.2.0..v0.3.0", "v0.3.0")
+
+    # Fewer than 2 tags
+    tags = "v0.1.0"
+    assert release_summary.resolve_range(None) == ("v0.1.0", "v0.1.0")
+    tags = ""
+    assert release_summary.resolve_range(None) == ("HEAD", "HEAD")
+
+    # Restore tags for main() tests
+    tags = "v0.3.0\nv0.2.0"
+
+    # --dry-run prints notes without calling gh
+    monkeypatch.setattr(sys, "argv", ["release_summary.py", "--dry-run"])
+    assert release_summary.main() == 0
+    out = capsys.readouterr().out
+    assert "Dry run summary output:" in out
+    assert "- Add coverage" in out
+    assert not any(c[:3] == ["gh", "release", "edit"] for c in calls)
+
+    # Normal release edit with --draft and --prerelease
+    monkeypatch.setattr(
+        sys, "argv", ["release_summary.py", "--draft", "--prerelease"]
+    )
+    assert release_summary.main() == 0
+    gh_calls = [c for c in calls if c[:3] == ["gh", "release", "edit"]]
+    assert len(gh_calls) == 1
+    assert "--draft" in gh_calls[0]
+    assert "--prerelease" in gh_calls[0]
+
+    # CalledProcessError returns 1 cleanly
+    def failing_run(args: list[str]) -> str:
+        if args[:2] == ["git", "tag"]:
+            return tags
+        if args[:2] == ["git", "log"]:
+            return "- feat: boom"
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(release_summary, "run_cmd", failing_run)
+    monkeypatch.setattr(sys, "argv", ["release_summary.py"])
+    assert release_summary.main() == 1

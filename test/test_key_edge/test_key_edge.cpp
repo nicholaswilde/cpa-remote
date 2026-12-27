@@ -143,6 +143,17 @@ void test_has_elapsed_ms_underflow_and_wraparound() {
   TEST_ASSERT_TRUE(hasElapsedMs(0x00000090U, 0xFFFFFF00U, 400U));
 }
 
+void test_mismatched_hid_size_falls_back_to_word_diff() {
+  KeyEdgeTracker tracker;
+  KeyEdgeDelta d1 = tracker.update(KeyEdgeSnapshot{false, false, false, {}, {'a'}});
+  TEST_ASSERT_EQUAL_UINT(1, d1.newlyPressedWord.size());
+  TEST_ASSERT_EQUAL_CHAR('a', d1.newlyPressedWord[0]);
+
+  KeyEdgeDelta d2 = tracker.update(KeyEdgeSnapshot{false, false, false, {}, {'a', 'b'}});
+  TEST_ASSERT_EQUAL_UINT(1, d2.newlyPressedWord.size());
+  TEST_ASSERT_EQUAL_CHAR('b', d2.newlyPressedWord[0]);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -156,5 +167,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_modifier_del_chord_release_does_not_refire_del);
   RUN_TEST(test_special_keys_and_mixed_hid_filter_and_reset);
   RUN_TEST(test_has_elapsed_ms_underflow_and_wraparound);
+  RUN_TEST(test_mismatched_hid_size_falls_back_to_word_diff);
   return UNITY_END();
 }

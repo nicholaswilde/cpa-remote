@@ -275,3 +275,99 @@ def test_parse_ir_file_hex_formatting_wave4(tmp_path: Path) -> None:
     assert by_label["DenonPwr"]["bits"] == 15
     assert by_label["SharpPwr"]["protocol"] == "SHARP"
     assert by_label["SharpPwr"]["bits"] == 15
+
+
+def test_auto_keys_exhaustion_and_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    expected = {
+        "Vol-": "-",
+        "Mute": "m",
+        "Up": ";",
+        "Down": ".",
+        "Left": ",",
+        "Right": "/",
+        "OK": "\n",
+        "Play": " ",
+        "Menu": "\b",
+        "Home": "h",
+        "Input": "i",
+        "Ch+": "]",
+        "Ch-": "[",
+        "5": "5",
+    }
+    for name, key in expected.items():
+        assert ir_to_json.preferred_auto_key(name) == key
+
+    # Exhaust fallback pool
+    all_used = set(ir_to_json.FALLBACK_KEYS) | {"p"}
+    assert ir_to_json.assign_key("UnmappedBtn", all_used) == ""
+
+    # Missing file warning in parse_ir_file & collect_ir_files
+    assert ir_to_json.parse_ir_file(tmp_path / "does_not_exist.ir", "mauve", 32) is None
+    assert ir_to_json.collect_ir_files([str(tmp_path / "missing.ir")]) == []
+
+    # Invalid parsed command, bad raw frequency, non-numeric raw token, empty raw, unknown type
+    edge_ir = tmp_path / "edge.ir"
+    edge_ir.write_text(
+        "\n".join(
+            [
+                "Filetype: IR signals file",
+                "Version: 1",
+                "name: BadRawFreq",
+                "type: raw",
+                "frequency: notanumber",
+                "data: 9000 abc 500",
+                "name: LowRawFreq",
+                "type: raw",
+                "frequency: 500",
+                "data: 9000 4500",
+                "name: EmptyRaw",
+                "type: raw",
+                "frequency: 38000",
+                "data: 0 999999",
+                "name: WeirdType",
+                "type: mystery",
+                "name: ParsedOk",
+                "type: parsed",
+                "protocol: NEC",
+                "address: 04 00 00 00",
+                "command: 08 00 00 00",
+                "line_without_colon",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    dev = ir_to_json.parse_ir_file(edge_ir, "blue", 32)
+    assert dev is not None
+    by_label = {c["label"]: c for c in dev["commands"]}
+    assert by_label["BadRawFreq"]["freq"] == 38000
+    assert by_label["BadRawFreq"]["raw"] == [9000]
+    assert by_label["LowRawFreq"]["freq"] == 38000
+    assert "EmptyRaw" not in by_label
+    assert "WeirdType" not in by_label
+
+    # Exhaust keys inside parse_ir_file (> len(FALLBACK_KEYS))
+    many_lines = ["Filetype: IR signals file", "Version: 1"]
+    for i in range(70):
+        many_lines.extend(
+            [
+                f"name: Btn{i}",
+                "type: parsed",
+                "protocol: NEC",
+                "address: 04 00 00 00",
+                f"command: {i:02X} 00 00 00",
+            ]
+        )
+    many_ir = tmp_path / "many.ir"
+    many_ir.write_text("\n".join(many_lines), encoding="utf-8")
+    many_dev = ir_to_json.parse_ir_file(many_ir, "red", 100)
+    assert many_dev is not None
+    assert 0 < len(many_dev["commands"]) < 70
+
+    # CLI stdout path
+    monkeypatch.setattr(sys, "argv", ["ir_to_json.py", str(edge_ir)])
+    assert ir_to_json.main() == 0
+    stdout_text = capsys.readouterr().out
+    parsed_out = json.loads(stdout_text)
+    assert len(parsed_out["devices"]) == 1

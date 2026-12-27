@@ -622,6 +622,110 @@ void test_wave8_webhook_devices_json_and_resolve() {
   TEST_ASSERT_TRUE(req.irCommand.isWebhook());
 }
 
+void test_ble_char_and_name_mapping_complete() {
+  Device ble;
+  ble.name = "BLE";
+  ble.mode = DeviceMode::BLE_KEYBOARD;
+  std::vector<Device> devices = {ble};
+
+  const struct {
+    const char* key;
+    char expectedKey;
+    const char* expectedLabel;
+  } charCases[] = {
+      {";", ';', "UP"},
+      {".", '.', "DOWN"},
+      {",", ',', "LEFT"},
+      {"/", '/', "RIGHT"},
+      {"del", '\b', "MENU"},
+      {"[", '[', "PREV"},
+      {"-", '-', "VOL-"},
+      {"_", '-', "VOL-"},
+  };
+  RemoteSendRequest req;
+  std::string err;
+  for (const auto& c : charCases) {
+    TEST_ASSERT_EQUAL(ApiSendResolveStatus::OK,
+                      resolveRemoteApiCommand(devices, true, true, "BLE", c.key, "", &req, &err));
+    TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+    TEST_ASSERT_EQUAL_CHAR(c.expectedKey, req.key);
+    TEST_ASSERT_EQUAL_STRING(c.expectedLabel, req.label.c_str());
+  }
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::COMMAND_NOT_FOUND,
+                    resolveRemoteApiCommand(devices, true, true, "BLE", "z", "", &req, &err));
+
+  const struct {
+    const char* name;
+    char expectedKey;
+    const char* expectedLabel;
+  } nameCases[] = {
+      {"up", ';', "UP"},
+      {"down", '.', "DOWN"},
+      {"dn", '.', "DOWN"},
+      {"left", ',', "LEFT"},
+      {"right", '/', "RIGHT"},
+      {"ok", '\n', "OK"},
+      {"enter", '\n', "OK"},
+      {"select", '\n', "OK"},
+      {"menu", '\b', "MENU"},
+      {"back", '\b', "MENU"},
+      {"esc", '\b', "MENU"},
+      {"home", 'h', "HOME"},
+      {"next", ']', "NEXT"},
+      {"nexttrack", ']', "NEXT"},
+      {"search", 's', "SEARCH"},
+      {"vol+", '=', "VOL+"},
+      {"volup", '=', "VOL+"},
+      {"mute", 'm', "MUTE"},
+  };
+  for (const auto& n : nameCases) {
+    TEST_ASSERT_EQUAL(ApiSendResolveStatus::OK,
+                      resolveRemoteApiCommand(devices, true, true, "BLE", "", n.name, &req, &err));
+    TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+    TEST_ASSERT_EQUAL_CHAR(n.expectedKey, req.key);
+    TEST_ASSERT_EQUAL_STRING(n.expectedLabel, req.label.c_str());
+  }
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::COMMAND_NOT_FOUND,
+                    resolveRemoteApiCommand(devices, true, true, "BLE", "", "bogus", &req, &err));
+}
+
+void test_web_api_paths_validation_and_resolve_edge_cases() {
+  std::string out;
+  std::string err;
+  TEST_ASSERT_FALSE(normalizeManagedConfigPath("a", &out));
+  TEST_ASSERT_FALSE(normalizeManagedConfigPath("/cpa-remote.json", nullptr));
+  TEST_ASSERT_FALSE(normalizeManagedConfigPath("/remotes/.ir", &out));
+
+  TEST_ASSERT_FALSE(buildUploadTargetPath("tv.ir", nullptr));
+  TEST_ASSERT_FALSE(buildUploadTargetPath("   ", &out));
+
+  const std::string irNoNewline = "Filetype: IR signals file\nVersion: 1";
+  TEST_ASSERT_TRUE(validateConfigFileContent("/remotes/no_nl.ir", irNoNewline, &err));
+  TEST_ASSERT_FALSE(validateConfigFileContent("/remotes/foo.txt", "hello", &err));
+  TEST_ASSERT_EQUAL_STRING("Unsupported config file extension", err.c_str());
+
+  TEST_ASSERT_EQUAL_INT(200, apiResolveHttpStatus(ApiSendResolveStatus::OK));
+  TEST_ASSERT_EQUAL_INT(400, apiResolveHttpStatus(static_cast<ApiSendResolveStatus>(99)));
+
+  Device hybrid;
+  hybrid.name = "Hybrid";
+  hybrid.mode = DeviceMode::BLE_KEYBOARD;
+  IrCommand volDownNoSig;
+  volDownNoSig.key = '-';
+  volDownNoSig.label = "VOL-";
+  volDownNoSig.code = 0;
+  hybrid.hybridIrCommands.push_back(volDownNoSig);
+  std::vector<Device> devices = {hybrid};
+
+  RemoteSendRequest req;
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::DEVICE_NOT_FOUND,
+                    resolveRemoteApiCommand(devices, true, true, "NoSuch", "p", "", &req, &err));
+  TEST_ASSERT_EQUAL_STRING("Device not found", err.c_str());
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::BAD_REQUEST,
+                    resolveRemoteApiCommand(devices, true, true, "Hybrid", "_", "", &req, &err));
+  TEST_ASSERT_EQUAL_STRING("Command has no IR signal", err.c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -641,5 +745,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_wave6_ble_text_typer_state_machine);
   RUN_TEST(test_wave7_devices_json_includes_ble_slot_and_name);
   RUN_TEST(test_wave8_webhook_devices_json_and_resolve);
+  RUN_TEST(test_ble_char_and_name_mapping_complete);
+  RUN_TEST(test_web_api_paths_validation_and_resolve_edge_cases);
   return UNITY_END();
 }

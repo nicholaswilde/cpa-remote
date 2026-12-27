@@ -152,6 +152,40 @@ void test_serial_mux_aborted_improv_header_recovery() {
   TEST_ASSERT_EQUAL_STRING("CPA:PING", commands[0].c_str());
 }
 
+void test_guards_overflow_and_mux_edges() {
+  const uint32_t init = screenshotCrc32Init();
+  TEST_ASSERT_EQUAL_HEX32(init, screenshotCrc32Update(init, nullptr, 10));
+
+  size_t idx = 0;
+  TEST_ASSERT_FALSE(screenshot_detail::parseNonNegativeIndex("", &idx));
+  TEST_ASSERT_FALSE(screenshot_detail::parseNonNegativeIndex("1", nullptr));
+  TEST_ASSERT_FALSE(
+      screenshot_detail::parseNonNegativeIndex("999999999999999999999999999999", &idx));
+
+  SerialMux mux;
+  const std::string abortedRestart = "IMI";
+  std::vector<uint8_t> forwarded;
+  for (unsigned char c : abortedRestart) {
+    const SerialMuxResult res = mux.feed(c);
+    if (res.forwardToImprov) {
+      forwarded.push_back(c);
+    }
+    TEST_ASSERT_FALSE(res.hasCommand);
+  }
+  TEST_ASSERT_EQUAL_UINT32(3u, static_cast<uint32_t>(forwarded.size()));
+
+  // Reset mux state with a newline, then feed an oversized CPA: line
+  mux.feed('\n');
+  const std::string tooLong = "CPA:" + std::string(SCREENSHOT_CMD_MAX_LEN + 5, 'A') + "\n";
+  bool sawCmd = false;
+  for (unsigned char c : tooLong) {
+    if (mux.feed(c).hasCommand) {
+      sawCmd = true;
+    }
+  }
+  TEST_ASSERT_FALSE(sawCmd);
+}
+
 }  // namespace
 
 void setUp() {}
@@ -166,5 +200,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_serial_mux_cpa_commands_and_noise);
   RUN_TEST(test_serial_mux_improv_packet_isolation);
   RUN_TEST(test_serial_mux_aborted_improv_header_recovery);
+  RUN_TEST(test_guards_overflow_and_mux_edges);
   return UNITY_END();
 }
