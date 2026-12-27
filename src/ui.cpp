@@ -530,7 +530,8 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
 
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected, const char* configReloadLabel,
-                    bool imuAvailable, const char* sttSourceLabel) {
+                    bool imuAvailable, const char* sttSourceLabel, const char* haSourceLabel,
+                    bool haTokenSet) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Settings", batteryPct, wifi.state);
 
@@ -631,6 +632,20 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
     }
   }
 
+  const char* haSrc =
+      (haSourceLabel != nullptr && haSourceLabel[0] != '\0') ? haSourceLabel : "None";
+  const char* haVal = "Setup >";
+  uint16_t haColor = Theme::SUBTEXT;
+  if (strcmp(haSrc, "JSON") == 0) {
+    haVal = haTokenSet ? "JSON (Tok)" : "JSON";
+    haColor = haTokenSet ? Theme::BATTERY_OK : Theme::BLE_WAIT;
+  } else if (strcmp(haSrc, "Saved") == 0) {
+    haVal = haTokenSet ? "Saved (Tok)" : "Saved";
+    haColor = haTokenSet ? Theme::BATTERY_OK : Theme::BLE_WAIT;
+  }
+  const char* haPollVal = prefs.haStatePollEnabled ? "ON" : "OFF";
+  const uint16_t haPollColor = prefs.haStatePollEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT;
+
   struct SettingsRow {
     const char* label;
     const char* value;
@@ -654,6 +669,8 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       {"IR Learn", "Start >", Theme::ACCENT_TV},
       {"IR RX Pin", irRxVal, Theme::ACCENT_TV},
       {"Voice STT", sttVal, sttColor},
+      {"Home Assistant", haVal, haColor},
+      {"HA State Poll", haPollVal, haPollColor},
       {"Reload Config", reloadVal, reloadColor},
   };
   static_assert(sizeof(rows) / sizeof(rows[0]) == SETTINGS_ITEM_COUNT,
@@ -1045,6 +1062,155 @@ void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct)
   canvas.setTextDatum(bottom_center);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
   canvas.drawString(footerBuf, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+
+  canvas.pushSprite(0, 0);
+}
+
+void uiDrawHaSetup(const HaSetupView& view, WifiState wifiState, int batteryPct) {
+  canvas.fillScreen(Theme::BG);
+  drawStatusBar("Home Assistant", batteryPct, wifiState);
+
+  uint16_t borderColor = Theme::ACCENT_WIFI;
+  if (view.step == HaSetupStep::SAVED) {
+    borderColor = Theme::BATTERY_OK;
+  } else if (!view.errorText.empty()) {
+    borderColor = Theme::BATTERY_LOW;
+  }
+
+  constexpr int16_t boxX = 8;
+  constexpr int16_t boxY = 26;
+  constexpr int16_t boxW = SCREEN_WIDTH - 16;
+  constexpr int16_t boxH = 92;
+  canvas.fillRoundRect(boxX, boxY, boxW, boxH, 6, Theme::MANTLE);
+  canvas.drawRoundRect(boxX, boxY, boxW, boxH, 6, borderColor);
+
+  auto drawInputField = [&](int16_t inputY, bool mask) {
+    constexpr int16_t inX = boxX + 6;
+    constexpr int16_t inW = boxW - 12;
+    constexpr int16_t inH = 20;
+    canvas.fillRoundRect(inX, inputY, inW, inH, 4, Theme::SURFACE);
+    canvas.drawRoundRect(inX, inputY, inW, inH, 4, Theme::ACCENT_WIFI);
+
+    constexpr size_t maxVis = 28;
+    const size_t len = view.inputBuffer.size();
+    const size_t start = len > maxVis ? (len - maxVis) : 0;
+    const size_t visLen = len - start;
+
+    char fieldBuf[40];
+    size_t pos = 0;
+    fieldBuf[pos++] = '>';
+    fieldBuf[pos++] = ' ';
+    for (size_t i = 0; i < visLen && pos < sizeof(fieldBuf) - 2; ++i) {
+      fieldBuf[pos++] = mask ? '*' : view.inputBuffer[start + i];
+    }
+    fieldBuf[pos++] = view.cursorVisible ? '_' : ' ';
+    fieldBuf[pos] = '\0';
+
+    canvas.setFont(&fonts::Font0);
+    canvas.setTextDatum(middle_left);
+    canvas.setTextColor(Theme::TEXT, Theme::SURFACE);
+    canvas.drawString(fieldBuf, inX + 6, inputY + (inH / 2));
+  };
+
+  char lineBuf[44];
+  const char* footer = "`:Back";
+
+  switch (view.step) {
+    case HaSetupStep::WAIT_URL:
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextDatum(middle_left);
+      canvas.setTextColor(Theme::ACCENT_WIFI, Theme::MANTLE);
+      canvas.drawString("HA Base URL:", boxX + 8, boxY + 15);
+
+      drawInputField(boxY + 29, false);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextDatum(middle_left);
+      if (!view.errorText.empty()) {
+        canvas.setTextColor(Theme::BATTERY_LOW, Theme::MANTLE);
+        snprintf(lineBuf, sizeof(lineBuf), "%.32s", view.errorText.c_str());
+        canvas.drawString(lineBuf, boxX + 8, boxY + 62);
+      } else {
+        canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+        canvas.drawString("e.g. http://192.168.1.50:8123", boxX + 8, boxY + 62);
+      }
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Blank clears | Fn+Del: Clear", boxX + 8, boxY + 76);
+      footer = "Ent:Next | Fn+Del:Clr | `:Back";
+      break;
+
+    case HaSetupStep::WAIT_TOKEN:
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextDatum(middle_left);
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      if (view.url.empty()) {
+        snprintf(lineBuf, sizeof(lineBuf), "URL: (Cleared)");
+      } else {
+        snprintf(lineBuf, sizeof(lineBuf), "URL: %.28s", view.url.c_str());
+      }
+      canvas.drawString(lineBuf, boxX + 8, boxY + 11);
+
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextColor(Theme::ACCENT_WIFI, Theme::MANTLE);
+      canvas.drawString("HA Token:", boxX + 8, boxY + 26);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextDatum(middle_right);
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString(view.maskToken ? "[Mask]" : "[Show]", boxX + boxW - 8, boxY + 26);
+
+      drawInputField(boxY + 39, view.maskToken);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextDatum(middle_left);
+      if (!view.errorText.empty()) {
+        canvas.setTextColor(Theme::BATTERY_LOW, Theme::MANTLE);
+        snprintf(lineBuf, sizeof(lineBuf), "%.32s", view.errorText.c_str());
+        canvas.drawString(lineBuf, boxX + 8, boxY + 71);
+      } else if (view.clearExistingToken) {
+        canvas.setTextColor(Theme::BATTERY_LOW, Theme::MANTLE);
+        canvas.drawString("Will clear saved token", boxX + 8, boxY + 71);
+      } else if (view.hasExistingToken) {
+        canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+        canvas.drawString("Blank keeps saved token", boxX + 8, boxY + 71);
+      } else {
+        canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+        canvas.drawString("Blank skips (or use Web UI)", boxX + 8, boxY + 71);
+      }
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Tab:Mask | Fn+Del:Clr", boxX + 8, boxY + 82);
+      footer = "Ent:Save | Tab:Mask | `:Cancel";
+      break;
+
+    case HaSetupStep::SAVED:
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextDatum(middle_center);
+      canvas.setTextColor(Theme::BATTERY_OK, Theme::MANTLE);
+      canvas.drawString("Saved!", SCREEN_WIDTH / 2, boxY + 22);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextColor(Theme::TEXT, Theme::MANTLE);
+      if (view.url.empty()) {
+        snprintf(lineBuf, sizeof(lineBuf), "URL: (Cleared)");
+      } else {
+        snprintf(lineBuf, sizeof(lineBuf), "URL: %.28s", view.url.c_str());
+      }
+      canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 42);
+
+      canvas.setTextColor(Theme::ACCENT_WIFI, Theme::MANTLE);
+      canvas.drawString(view.tokenSavedResult ? "Token: Saved" : "Token: None", SCREEN_WIDTH / 2,
+                        boxY + 57);
+
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Config reloaded", SCREEN_WIDTH / 2, boxY + 73);
+      footer = "Ent / `:Back to Settings";
+      break;
+  }
+
+  canvas.setFont(&fonts::Font0);
+  canvas.setTextDatum(bottom_center);
+  canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
+  canvas.drawString(footer, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
 
   canvas.pushSprite(0, 0);
 }

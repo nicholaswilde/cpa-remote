@@ -28,6 +28,8 @@ enum class SettingsItem : size_t {
   IR_LEARN,
   IR_RX_PIN,
   VOICE_STT,
+  HOME_ASSISTANT,
+  HA_STATE_POLL,
   RELOAD_CONFIG,
   COUNT,
 };
@@ -78,6 +80,24 @@ struct BleVoiceOverlay {
   uint8_t levelPct = 0;
 };
 
+enum class HaSetupStep {
+  WAIT_URL,
+  WAIT_TOKEN,
+  SAVED,
+};
+
+struct HaSetupView {
+  HaSetupStep step = HaSetupStep::WAIT_URL;
+  std::string url;
+  std::string inputBuffer;
+  std::string errorText;
+  bool hasExistingToken = false;
+  bool clearExistingToken = false;
+  bool tokenSavedResult = false;
+  bool maskToken = true;
+  bool cursorVisible = true;
+};
+
 void uiInit();
 void uiReadRowRGB(int16_t y, uint8_t* rgbBuf);
 void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int batteryPct,
@@ -93,6 +113,8 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct);
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected,
                     const char* configReloadLabel = "", bool imuAvailable = true,
-                    const char* sttSourceLabel = "None");
+                    const char* sttSourceLabel = "None",
+                    const char* haSourceLabel = "None", bool haTokenSet = false);
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);
+void uiDrawHaSetup(const HaSetupView& view, WifiState wifiState, int batteryPct);
 void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct);

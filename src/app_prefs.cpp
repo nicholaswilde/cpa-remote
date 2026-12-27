@@ -22,6 +22,7 @@ AppPrefs loadAppPrefs() {
     out.sttUrl = prefs.getString("stt_url", "").c_str();
     out.haUrl = prefs.getString("ha_url", "").c_str();
     out.haToken = prefs.getString("ha_tok", "").c_str();
+    out.haStatePollEnabled = prefs.getBool("ha_poll", true);
     prefs.end();
   }
   return out;
@@ -151,6 +152,14 @@ void saveHaToken(const std::string& token) {
     } else {
       prefs.putString("ha_tok", token.c_str());
     }
+    prefs.end();
+  }
+}
+
+void saveHaStatePollEnabled(bool enabled) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putBool("ha_poll", enabled);
     prefs.end();
   }
 }

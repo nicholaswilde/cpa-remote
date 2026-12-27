@@ -35,6 +35,7 @@ enum class ScreenState {
   WIFI,
   WIFI_MANUAL,
   IR_LEARN,
+  HA_SETUP,
 };
 
 constexpr size_t COMMANDS_PER_PAGE = 8;
@@ -112,6 +113,7 @@ ScreenState wifiReturnScreen = ScreenState::LAUNCHER;
 WifiState lastWifiState = WifiState::IDLE;
 WifiManualView wifiManual;
 IrLearnView irLearnView;
+HaSetupView haSetup;
 CapturedIrSignal pendingCapture;
 std::vector<CapturedIrSignal> learnedSignals;
 std::string manualSavedSsid;
@@ -176,6 +178,16 @@ std::string effectiveHaUrl() {
 
 std::string effectiveHaToken() {
   return !appConfig.haToken.empty() ? appConfig.haToken : appPrefs.haToken;
+}
+
+const char* haSourceLabel() {
+  if (!appConfig.haUrl.empty()) {
+    return "JSON";
+  }
+  if (!appPrefs.haUrl.empty()) {
+    return "Saved";
+  }
+  return "None";
 }
 
 const char* sttSourceLabel() {
@@ -327,6 +339,20 @@ void openManualWifi() {
   currentScreen = ScreenState::WIFI_MANUAL;
 }
 
+void openHaSetup() {
+  haSetup.step = HaSetupStep::WAIT_URL;
+  haSetup.url = effectiveHaUrl();
+  haSetup.inputBuffer = !haSetup.url.empty() ? haSetup.url : std::string("http://");
+  haSetup.errorText.clear();
+  haSetup.hasExistingToken = !appPrefs.haToken.empty();
+  haSetup.clearExistingToken = false;
+  haSetup.tokenSavedResult = !effectiveHaToken().empty();
+  haSetup.maskToken = true;
+  haSetup.cursorVisible = true;
+  lastCursorBlinkMs = millis();
+  currentScreen = ScreenState::HA_SETUP;
+}
+
 void renderCurrentScreen() {
   if (displayPowerState == DisplayPowerState::OFF) {
     screenDirty = true;
@@ -335,6 +361,8 @@ void renderCurrentScreen() {
   const WifiState wifiState = wifiManager.getState();
   if (currentScreen == ScreenState::WIFI_MANUAL) {
     uiDrawWifiManual(wifiManual, wifiState, batteryPct);
+  } else if (currentScreen == ScreenState::HA_SETUP) {
+    uiDrawHaSetup(haSetup, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::IR_LEARN) {
     uiDrawIrLearn(irLearnView, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::WIFI) {
@@ -343,7 +371,8 @@ void renderCurrentScreen() {
     char reloadBuf[24];
     formatConfigReloadLabel(reloadBuf, sizeof(reloadBuf));
     uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, appPrefs,
-                   bleIsConnected(), reloadBuf, imuAvailable, sttSourceLabel());
+                   bleIsConnected(), reloadBuf, imuAvailable, sttSourceLabel(), haSourceLabel(),
+                   !effectiveHaToken().empty());
   } else if (currentScreen == ScreenState::LAUNCHER) {
     uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
                    configSourceLabel(appConfig.source), wifiState);
@@ -358,7 +387,8 @@ void renderCurrentScreen() {
                     appPrefs.voiceSttEnabled);
   } else {
     const Device& dev = appConfig.devices[selectedDevice];
-    if (HaStateTracker::hasTrackableEntities(dev)) {
+    if (appPrefs.haStatePollEnabled && dev.haStatePoll &&
+        HaStateTracker::hasTrackableEntities(dev)) {
       std::vector<HaEntityState> cmdStates;
       haStateTracker.buildCommandStates(dev, &cmdStates);
       uiDrawRemote(dev, statusText, batteryPct, remotePage, wifiState, &cmdStates);
@@ -745,7 +775,7 @@ bool reloadAppConfig() {
 
   const size_t settingsIdx = appConfig.devices.size() - 1;
   if (currentScreen == ScreenState::SETTINGS || currentScreen == ScreenState::WIFI_MANUAL ||
-      currentScreen == ScreenState::IR_LEARN ||
+      currentScreen == ScreenState::HA_SETUP || currentScreen == ScreenState::IR_LEARN ||
       (currentScreen == ScreenState::WIFI && wifiReturnScreen == ScreenState::SETTINGS) ||
       prevWasSettings) {
     selectedDevice = settingsIdx;
@@ -1021,6 +1051,109 @@ void handleKey(char key, bool fnHeld) {
     return;
   }
 
+  if (currentScreen == ScreenState::HA_SETUP) {
+    if (key == '`' || key == 0x1B) {
+      currentScreen = ScreenState::SETTINGS;
+      renderCurrentScreen();
+      return;
+    }
+
+    if (haSetup.step == HaSetupStep::WAIT_URL) {
+      if (key == '\b') {
+        if (!haSetup.inputBuffer.empty()) {
+          haSetup.inputBuffer.pop_back();
+          haSetup.errorText.clear();
+          haSetup.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key == '\n') {
+        const std::string trimmed = webhook_detail::trimAscii(haSetup.inputBuffer);
+        if (trimmed.empty()) {
+          haSetup.url.clear();
+          haSetup.errorText.clear();
+          haSetup.inputBuffer.clear();
+          haSetup.step = HaSetupStep::WAIT_TOKEN;
+          haSetup.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          playClickTone();
+          renderCurrentScreen();
+        } else {
+          std::string normUrl;
+          std::string err;
+          if (normalizeHaBaseUrl(trimmed, &normUrl, &err)) {
+            haSetup.url = std::move(normUrl);
+            haSetup.errorText.clear();
+            haSetup.inputBuffer.clear();
+            haSetup.step = HaSetupStep::WAIT_TOKEN;
+            haSetup.cursorVisible = true;
+            lastCursorBlinkMs = millis();
+            playClickTone();
+            renderCurrentScreen();
+          } else {
+            haSetup.errorText = err.empty() ? "Invalid HA URL" : err;
+            playErrorTone();
+            renderCurrentScreen();
+          }
+        }
+      } else if (key >= 0x20 && key <= 0x7E && haSetup.inputBuffer.size() < MAX_HA_URL_LEN) {
+        haSetup.inputBuffer.push_back(key);
+        haSetup.errorText.clear();
+        haSetup.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (haSetup.step == HaSetupStep::WAIT_TOKEN) {
+      if (key == '\b') {
+        if (!haSetup.inputBuffer.empty()) {
+          haSetup.inputBuffer.pop_back();
+          haSetup.errorText.clear();
+          haSetup.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key == '\n') {
+        const bool updateToken = haSetup.clearExistingToken || !haSetup.inputBuffer.empty();
+        std::string normToken;
+        if (!haSetup.clearExistingToken && !haSetup.inputBuffer.empty()) {
+          std::string err;
+          if (!sanitizeHaToken(haSetup.inputBuffer, &normToken, &err)) {
+            haSetup.errorText = err.empty() ? "Invalid HA token" : err;
+            playErrorTone();
+            renderCurrentScreen();
+            return;
+          }
+        }
+        appPrefs.haUrl = haSetup.url;
+        saveHaUrl(haSetup.url);
+        if (updateToken) {
+          appPrefs.haToken = haSetup.clearExistingToken ? std::string() : normToken;
+          saveHaToken(appPrefs.haToken);
+        }
+        haSetup.inputBuffer.clear();
+        haSetup.errorText.clear();
+        reloadAppConfig();
+        haSetup.tokenSavedResult = !effectiveHaToken().empty();
+        haSetup.step = HaSetupStep::SAVED;
+        playClickTone();
+        renderCurrentScreen();
+      } else if (key >= 0x20 && key <= 0x7E && haSetup.inputBuffer.size() < MAX_HA_TOKEN_LEN) {
+        haSetup.inputBuffer.push_back(key);
+        haSetup.clearExistingToken = false;
+        haSetup.errorText.clear();
+        haSetup.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (haSetup.step == HaSetupStep::SAVED) {
+      if (key == '\n') {
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+      }
+    }
+    return;
+  }
+
   if (currentScreen == ScreenState::IR_LEARN) {
     if (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME) {
       if (key == '`' || key == 0x1B) {
@@ -1267,6 +1400,20 @@ void handleKey(char key, bool fnHeld) {
           saveVoiceSttEnabled(appPrefs.voiceSttEnabled);
           if (!appPrefs.voiceSttEnabled && voiceState != VoicePttState::IDLE) {
             abortVoicePtt(nullptr, false);
+          }
+          handled = true;
+          break;
+        case SettingsItem::HOME_ASSISTANT:
+          if (isConfirm) {
+            openHaSetup();
+            handled = true;
+          }
+          break;
+        case SettingsItem::HA_STATE_POLL:
+          appPrefs.haStatePollEnabled = !appPrefs.haStatePollEnabled;
+          saveHaStatePollEnabled(appPrefs.haStatePollEnabled);
+          if (!appPrefs.haStatePollEnabled) {
+            haStateTracker.reset(millis());
           }
           handled = true;
           break;
@@ -1923,6 +2070,9 @@ void loop() {
       ((currentScreen == ScreenState::WIFI_MANUAL &&
         (wifiManual.step == WifiManualStep::WAIT_SSID ||
          wifiManual.step == WifiManualStep::WAIT_PASSWORD)) ||
+       (currentScreen == ScreenState::HA_SETUP &&
+        (haSetup.step == HaSetupStep::WAIT_URL ||
+         haSetup.step == HaSetupStep::WAIT_TOKEN)) ||
        (currentScreen == ScreenState::IR_LEARN &&
         (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME ||
          irLearnView.step == IrLearnStep::NAME_BUTTON))) &&
@@ -1930,6 +2080,8 @@ void loop() {
     lastCursorBlinkMs = now;
     if (currentScreen == ScreenState::WIFI_MANUAL) {
       wifiManual.cursorVisible = !wifiManual.cursorVisible;
+    } else if (currentScreen == ScreenState::HA_SETUP) {
+      haSetup.cursorVisible = !haSetup.cursorVisible;
     } else {
       irLearnView.cursorVisible = !irLearnView.cursorVisible;
     }
@@ -2005,7 +2157,8 @@ void loop() {
              appConfig.devices[selectedDevice].mode != DeviceMode::BLE_KEYBOARD &&
              appConfig.devices[selectedDevice].mode != DeviceMode::SETTINGS) {
     const Device& activeDev = appConfig.devices[selectedDevice];
-    if (activeDev.haStatePoll && displayPowerState == DisplayPowerState::ACTIVE &&
+    if (appPrefs.haStatePollEnabled && activeDev.haStatePoll &&
+        displayPowerState == DisplayPowerState::ACTIVE &&
         currentWifiState == WifiState::CONNECTED && voiceState == VoicePttState::IDLE &&
         !lanHttpIsBusy() && !macroRunner.isActive() && !bleTextTyper.isActive()) {
       const std::string haUrl = effectiveHaUrl();
@@ -2077,6 +2230,39 @@ void loop() {
             renderCurrentScreen();
             delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
             return;
+          }
+        }
+
+        if (currentScreen == ScreenState::HA_SETUP) {
+          if (delta.tabPressed && haSetup.step == HaSetupStep::WAIT_TOKEN) {
+            haSetup.maskToken = !haSetup.maskToken;
+            renderCurrentScreen();
+            delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
+            return;
+          }
+          if (status.fn && delta.delPressed) {
+            if (haSetup.step == HaSetupStep::WAIT_URL) {
+              haSetup.inputBuffer.clear();
+              haSetup.errorText.clear();
+              haSetup.cursorVisible = true;
+              lastCursorBlinkMs = millis();
+              renderCurrentScreen();
+              delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
+              return;
+            }
+            if (haSetup.step == HaSetupStep::WAIT_TOKEN) {
+              if (!haSetup.inputBuffer.empty()) {
+                haSetup.inputBuffer.clear();
+              } else if (haSetup.hasExistingToken) {
+                haSetup.clearExistingToken = !haSetup.clearExistingToken;
+              }
+              haSetup.errorText.clear();
+              haSetup.cursorVisible = true;
+              lastCursorBlinkMs = millis();
+              renderCurrentScreen();
+              delay((wifiManager.isActiveServer() || voiceState != VoicePttState::IDLE) ? 2 : 10);
+              return;
+            }
           }
         }
 

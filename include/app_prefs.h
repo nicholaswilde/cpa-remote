@@ -22,6 +22,7 @@ struct AppPrefs {
   std::string sttUrl;
   std::string haUrl;
   std::string haToken;
+  bool haStatePollEnabled = true;
 };
 
 AppPrefs loadAppPrefs();
@@ -40,3 +41,4 @@ void saveVoiceSttEnabled(bool enabled);
 void saveSttUrl(const std::string& url);
 void saveHaUrl(const std::string& url);
 void saveHaToken(const std::string& token);
+void saveHaStatePollEnabled(bool enabled);
