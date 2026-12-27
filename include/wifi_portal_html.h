@@ -214,6 +214,18 @@ p.subtitle { color: #a6adc8; margin-top: 0; margin-bottom: 22px; font-size: 14px
     </form>
     <p id="stt-status" class="type-status"></p>
   </div>
+  <div class="type-box">
+    <p class="type-title">Home Assistant</p>
+    <form onsubmit="return saveHaConfig(event);">
+      <input type="text" id="ha-url" class="type-input" maxlength="192" value="%HA_URL%" placeholder="http://192.168.1.50:8123" autocomplete="off" spellcheck="false">
+      <input type="password" id="ha-token" class="type-input" maxlength="384" placeholder="%HA_TOKEN_PH%" autocomplete="off" spellcheck="false">
+      <div class="type-opts">
+        <label><input type="checkbox" id="ha-clear-token"> Clear saved token</label>
+      </div>
+      <button type="submit" id="ha-btn" class="btn btn-type">Save HA Config</button>
+    </form>
+    <p id="ha-status" class="type-status"></p>
+  </div>
   <a href="/wifi" class="btn btn-settings">Wi-Fi Settings</a>
   <a href="/config" class="btn btn-config">Config Manager</a>
   <a href="/update" class="btn btn-update">Firmware Update</a>
@@ -284,6 +296,50 @@ function saveSttUrl(e) {
       if (res.ok && res.data && res.data.ok) {
         status.style.color = '#a6e3a1';
         status.textContent = res.data.stt_configured ? 'Saved' : 'Cleared';
+      } else {
+        status.style.color = '#f38ba8';
+        status.textContent = (res.data && res.data.error) ? res.data.error : 'Save failed';
+      }
+    })
+    .catch(function() {
+      if (btn) btn.disabled = false;
+      if (status) { status.style.color = '#f38ba8'; status.textContent = 'Network error'; }
+    });
+  return false;
+}
+function saveHaConfig(e) {
+  if (e) e.preventDefault();
+  var urlEl = document.getElementById('ha-url');
+  var tokEl = document.getElementById('ha-token');
+  var clearEl = document.getElementById('ha-clear-token');
+  var btn = document.getElementById('ha-btn');
+  var status = document.getElementById('ha-status');
+  var payload = { url: urlEl ? urlEl.value.trim() : '' };
+  var tokVal = tokEl ? tokEl.value.trim() : '';
+  if (clearEl && clearEl.checked) {
+    payload.clear_token = true;
+  } else if (tokVal.length > 0) {
+    payload.token = tokVal;
+  }
+  if (btn) btn.disabled = true;
+  if (status) { status.style.color = '#a6adc8'; status.textContent = 'Saving...'; }
+  fetch('/api/ha-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (btn) btn.disabled = false;
+      if (!status) return;
+      if (res.ok && res.data && res.data.ok) {
+        if (tokEl) {
+          tokEl.value = '';
+          tokEl.placeholder = res.data.ha_token_set ? 'Token saved (leave blank to keep)' : 'Long-lived access token';
+        }
+        if (clearEl) clearEl.checked = false;
+        status.style.color = '#a6e3a1';
+        status.textContent = (res.data.ha_configured || res.data.ha_token_set) ? 'Saved' : 'Cleared';
       } else {
         status.style.color = '#f38ba8';
         status.textContent = (res.data && res.data.error) ? res.data.error : 'Save failed';

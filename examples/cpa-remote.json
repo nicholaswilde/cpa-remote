@@ -4,6 +4,7 @@
   "include_defaults": false,
   "now_playing_url": "http://192.168.1.50:8123/api/states/media_player.apple_tv",
   "stt_url": "http://192.168.1.60:8080/inference",
+  "ha_url": "http://192.168.1.50:8123",
   "devices": [
     {
       "name": "Apple TV",
@@ -102,6 +103,25 @@
           "label": "Netflix",
           "url": "http://192.168.1.50:8123/api/webhook/atv-netflix",
           "method": "POST"
+        }
+      ]
+    },
+    {
+      "name": "Home Assistant",
+      "subtitle": "Lights",
+      "mode": "ha",
+      "accent": "yellow",
+      "domain": "light",
+      "service": "toggle",
+      "commands": [
+        { "key": "1", "label": "Living Room", "entity_id": "light.living_room" },
+        { "key": "2", "label": "Kitchen", "entity_id": "light.kitchen" },
+        {
+          "key": "3",
+          "label": "Dim 30%",
+          "service": "turn_on",
+          "entity_id": "light.living_room",
+          "data": { "brightness_pct": 30 }
         }
       ]
     }

@@ -20,6 +20,8 @@ struct AppPrefs {
   bool flipMuteEnabled = false;
   bool voiceSttEnabled = false;
   std::string sttUrl;
+  std::string haUrl;
+  std::string haToken;
 };
 
 AppPrefs loadAppPrefs();
@@ -36,3 +38,5 @@ void saveImuWakeEnabled(bool enabled);
 void saveFlipMuteEnabled(bool enabled);
 void saveVoiceSttEnabled(bool enabled);
 void saveSttUrl(const std::string& url);
+void saveHaUrl(const std::string& url);
+void saveHaToken(const std::string& token);

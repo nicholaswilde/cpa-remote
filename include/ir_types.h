@@ -62,6 +62,7 @@ struct IrCommand {
   std::vector<uint16_t> rawData;
   std::vector<MacroStep> macroSteps;
   WebhookAction webhook;
+  std::string haEntityId;
 
   bool isMacro() const { return !macroSteps.empty(); }
   bool isWebhook() const { return webhook.isValid(); }
@@ -88,6 +89,7 @@ struct Device {
   uint8_t bleSlot = 0;
   std::string bleName;
   std::string nowPlayingUrl;
+  bool haStatePoll = true;
   std::vector<IrCommand> commands;
   std::vector<IrCommand> hybridIrCommands;
 };

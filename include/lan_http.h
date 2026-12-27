@@ -14,6 +14,7 @@ enum class LanHttpKind {
   NONE,
   WEBHOOK,
   NOW_PLAYING,
+  HA_STATE,
 };
 
 struct LanHttpResult {
@@ -21,6 +22,7 @@ struct LanHttpResult {
   bool ok = false;
   int httpCode = -1;
   std::string label;
+  std::string entityId;
   std::string body;
   std::string error;
   bool fromMacro = false;
@@ -28,8 +30,11 @@ struct LanHttpResult {
 };
 
 bool lanHttpStartWebhook(const WebhookAction& action, const std::string& label, bool fromMacro,
-                         bool fromApi, std::string* errorOut = nullptr);
-bool lanHttpStartNowPlaying(const std::string& url);
+                         bool fromApi, std::string* errorOut = nullptr,
+                         const std::string& entityId = std::string());
+bool lanHttpStartNowPlaying(const std::string& url, const std::string& authHeader = std::string());
+bool lanHttpStartHaState(const std::string& url, const std::string& authHeader,
+                         const std::string& entityId);
 bool lanHttpIsBusy();
 LanHttpKind lanHttpActiveKind();
 bool lanHttpPopResult(LanHttpResult* out);

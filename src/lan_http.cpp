@@ -29,6 +29,7 @@ struct AsyncHttpJob {
   std::string contentType;
   std::vector<WebhookHeader> headers;
   std::string label;
+  std::string entityId;
   bool fromMacro = false;
   bool fromApi = false;
 };
@@ -53,6 +54,7 @@ void lanHttpTask(void* param) {
   LanHttpResult res;
   res.kind = job->kind;
   res.label = job->label;
+  res.entityId = job->entityId;
   res.fromMacro = job->fromMacro;
   res.fromApi = job->fromApi;
 
@@ -172,7 +174,7 @@ bool spawnHttpJob(AsyncHttpJob* job, std::string* errorOut) {
 }  // namespace
 
 bool lanHttpStartWebhook(const WebhookAction& action, const std::string& label, bool fromMacro,
-                         bool fromApi, std::string* errorOut) {
+                         bool fromApi, std::string* errorOut, const std::string& entityId) {
   if (WiFi.status() != WL_CONNECTED) {
     if (errorOut != nullptr) {
       *errorOut = "Wi-Fi Off";
@@ -207,13 +209,14 @@ bool lanHttpStartWebhook(const WebhookAction& action, const std::string& label, 
   job->contentType = action.contentType;
   job->headers = action.headers;
   job->label = label;
+  job->entityId = entityId;
   job->fromMacro = fromMacro;
   job->fromApi = fromApi;
 
   return spawnHttpJob(job, errorOut);
 }
 
-bool lanHttpStartNowPlaying(const std::string& url) {
+bool lanHttpStartNowPlaying(const std::string& url, const std::string& authHeader) {
   if (WiFi.status() != WL_CONNECTED || url.empty()) {
     return false;
   }
@@ -231,6 +234,42 @@ bool lanHttpStartNowPlaying(const std::string& url) {
   job->parsed = std::move(parsed);
   job->method = "GET";
   job->label = "Now Playing";
+  if (!authHeader.empty() && isValidHeaderToken("Authorization", authHeader)) {
+    WebhookHeader hdr;
+    hdr.name = "Authorization";
+    hdr.value = authHeader;
+    job->headers.push_back(std::move(hdr));
+  }
+
+  return spawnHttpJob(job, nullptr);
+}
+
+bool lanHttpStartHaState(const std::string& url, const std::string& authHeader,
+                         const std::string& entityId) {
+  if (WiFi.status() != WL_CONNECTED || url.empty() || entityId.empty()) {
+    return false;
+  }
+
+  ParsedHttpUrl parsed;
+  if (!parseHttpUrl(url, &parsed)) {
+    return false;
+  }
+
+  AsyncHttpJob* job = new (std::nothrow) AsyncHttpJob();
+  if (job == nullptr) {
+    return false;
+  }
+  job->kind = LanHttpKind::HA_STATE;
+  job->parsed = std::move(parsed);
+  job->method = "GET";
+  job->label = entityId;
+  job->entityId = entityId;
+  if (!authHeader.empty() && isValidHeaderToken("Authorization", authHeader)) {
+    WebhookHeader hdr;
+    hdr.name = "Authorization";
+    hdr.value = authHeader;
+    job->headers.push_back(std::move(hdr));
+  }
 
   return spawnHttpJob(job, nullptr);
 }

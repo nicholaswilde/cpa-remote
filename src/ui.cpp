@@ -107,7 +107,8 @@ void drawStatusBar(const char* title, int batteryPct, WifiState wifiState) {
   drawWifiIndicator(wifiState, iconX - 31, marginY + (barH / 2));
 }
 
-void drawCommandGrid(const Device& device, size_t page) {
+void drawCommandGrid(const Device& device, size_t page,
+                     const std::vector<HaEntityState>* commandStates = nullptr) {
   constexpr int16_t gridTop = 55;
   constexpr int16_t rowH = 15;
   constexpr int16_t colWidth = (SCREEN_WIDTH - 16) / 2;
@@ -135,18 +136,42 @@ void drawCommandGrid(const Device& device, size_t page) {
     const char* keyText = formatKeyName(cmd.key, keyBuf, sizeof(keyBuf));
     snprintf(lineBuf, sizeof(lineBuf), "%s", keyText);
 
+    const HaEntityState haState =
+        (commandStates != nullptr && i < commandStates->size()) ? (*commandStates)[i]
+                                                                : HaEntityState::UNKNOWN;
+    uint16_t badgeFill = Theme::MANTLE;
+    uint16_t badgeBorder = device.accentColor;
+    uint16_t badgeText = device.accentColor;
+    uint16_t labelText = cmd.hasSignal() ? Theme::TEXT : Theme::SUBTEXT;
+    if (haState == HaEntityState::ON) {
+      badgeFill = Theme::HA_ON;
+      badgeBorder = Theme::HA_ON;
+      badgeText = Theme::CRUST;
+      labelText = Theme::TEXT;
+    } else if (haState == HaEntityState::OFF) {
+      badgeFill = Theme::MANTLE;
+      badgeBorder = Theme::WIFI_OFF;
+      badgeText = Theme::WIFI_OFF;
+      labelText = Theme::SUBTEXT;
+    } else if (haState == HaEntityState::UNAVAILABLE) {
+      badgeFill = Theme::MANTLE;
+      badgeBorder = Theme::BATTERY_LOW;
+      badgeText = Theme::BATTERY_LOW;
+      labelText = Theme::SUBTEXT;
+    }
+
     // Mini key badge
     constexpr int16_t badgeW = 24;
     constexpr int16_t badgeH = 11;
-    canvas.fillRoundRect(x, y - (badgeH / 2), badgeW, badgeH, 2, Theme::MANTLE);
-    canvas.drawRoundRect(x, y - (badgeH / 2), badgeW, badgeH, 2, device.accentColor);
+    canvas.fillRoundRect(x, y - (badgeH / 2), badgeW, badgeH, 2, badgeFill);
+    canvas.drawRoundRect(x, y - (badgeH / 2), badgeW, badgeH, 2, badgeBorder);
     canvas.setTextDatum(middle_center);
-    canvas.setTextColor(device.accentColor, Theme::MANTLE);
+    canvas.setTextColor(badgeText, badgeFill);
     canvas.drawString(lineBuf, x + (badgeW / 2), y);
 
     // Command label
     canvas.setTextDatum(middle_left);
-    canvas.setTextColor(cmd.hasSignal() ? Theme::TEXT : Theme::SUBTEXT, Theme::BG);
+    canvas.setTextColor(labelText, Theme::BG);
     canvas.drawString(cmd.label.c_str(), x + badgeW + 5, y);
   }
 }
@@ -281,7 +306,7 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
 }
 
 void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, size_t page,
-                  WifiState wifiState) {
+                  WifiState wifiState, const std::vector<HaEntityState>* commandStates) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar(device.name.c_str(), batteryPct, wifiState);
   drawStatusPill(statusText, device.accentColor, Theme::TEXT);
@@ -289,7 +314,7 @@ void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, 
   const size_t totalPages =
       device.commands.empty() ? 1 : (device.commands.size() + COMMANDS_PER_PAGE - 1) / COMMANDS_PER_PAGE;
   const size_t clampedPage = page < totalPages ? page : 0;
-  drawCommandGrid(device, clampedPage);
+  drawCommandGrid(device, clampedPage, commandStates);
 
   // Footer hint
   char footer[32];

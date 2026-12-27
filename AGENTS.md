@@ -26,6 +26,7 @@ cpa-remote/
 │   ├── ble_remote.h            # Isolated BLE HID Keyboard API (no BleKeyboard.h leak)
 │   ├── config.h                # Pins (IR GPIO 44, SD SPI), display constants, theme
 │   ├── config_loader.h         # Runtime JSON + Flipper .ir config loader API
+│   ├── ha_utils.h              # Pure C++17 Home Assistant URL/token, shorthand & state tracker
 │   ├── ir_learn_utils.h        # Pure C++17 Flipper .ir encoder, raw fallback & path sanitizer
 │   ├── ir_learner.h            # Isolated Grove Port.A IRrecv capture API
 │   ├── ir_types.h              # IrProtocol, WebhookAction, MacroStep, IrCommand, DeviceMode, Device types
@@ -57,6 +58,7 @@ cpa-remote/
 │   └── wifi_manager.cpp        # Captive portal, STA dashboard, OTA /update, Improv serial
 ├── test/
 │   ├── test_config_loader/     # PlatformIO native Unity tests for config_loader
+│   ├── test_ha/                # PlatformIO native Unity tests for ha_utils
 │   ├── test_ir_learn/          # PlatformIO native Unity tests for ir_learn_utils
 │   ├── test_macro_runner/      # PlatformIO native Unity tests for macro_runner
 │   ├── test_power_policy/      # PlatformIO native Unity tests for power_policy

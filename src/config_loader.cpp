@@ -20,6 +20,7 @@
 #include "ble_profile_utils.h"
 #include "config.h"
 #include "devices.h"
+#include "ha_utils.h"
 #include "macro_runner.h"
 #include "voice_stt_utils.h"
 #include "web_api_utils.h"
@@ -35,6 +36,22 @@ struct PendingHybridRef {
   size_t deviceIndex = 0;
   std::string targetName;
 };
+
+struct HaDeviceDefaults {
+  std::string domain;
+  std::string service;
+};
+
+HaCredentials normalizeHaCredentials(const HaCredentials& raw) {
+  HaCredentials out;
+  if (!raw.url.empty()) {
+    normalizeHaBaseUrl(raw.url, &out.url);
+  }
+  if (!raw.token.empty()) {
+    sanitizeHaToken(raw.token, &out.token);
+  }
+  return out;
+}
 
 struct ColorToken {
   const char* name;
@@ -576,7 +593,93 @@ bool parseWebhookObject(JsonObjectConst obj, WebhookAction* out) {
   return true;
 }
 
-bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
+bool parseHaShorthandObject(JsonObjectConst obj, const HaCredentials& haCreds,
+                            const HaDeviceDefaults& devDefaults, WebhookAction* outWebhook,
+                            std::string* outEntityId) {
+  if (outWebhook == nullptr) {
+    return false;
+  }
+  const char* domainRaw = obj["domain"].as<const char*>();
+  const char* serviceRaw = obj["service"].as<const char*>();
+  const char* entityRaw = obj["entity_id"].as<const char*>();
+
+  const bool hasDomain = domainRaw != nullptr && domainRaw[0] != '\0';
+  const bool hasService = serviceRaw != nullptr && serviceRaw[0] != '\0';
+  const bool hasEntity = entityRaw != nullptr && entityRaw[0] != '\0';
+  if (!hasDomain && !hasService && !hasEntity) {
+    return false;
+  }
+
+  std::string entityId;
+  if (hasEntity) {
+    if (!normalizeHaEntityId(entityRaw, &entityId)) {
+      return false;
+    }
+  }
+
+  std::string domain;
+  if (hasDomain) {
+    if (!isValidHaIdentifier(domainRaw, &domain)) {
+      return false;
+    }
+  } else if (!devDefaults.domain.empty()) {
+    domain = devDefaults.domain;
+  } else if (!entityId.empty()) {
+    domain = extractHaDomainFromEntityId(entityId);
+  }
+
+  std::string service;
+  if (hasService) {
+    if (!isValidHaIdentifier(serviceRaw, &service)) {
+      return false;
+    }
+  } else if (!devDefaults.service.empty()) {
+    service = devDefaults.service;
+  }
+
+  if (domain.empty() || service.empty()) {
+    return false;
+  }
+
+  JsonObjectConst serviceData = obj["data"].as<JsonObjectConst>();
+  if (serviceData.isNull()) {
+    serviceData = obj["service_data"].as<JsonObjectConst>();
+  }
+
+  std::vector<WebhookHeader> extraHeaders;
+  JsonObjectConst headersObj = obj["headers"].as<JsonObjectConst>();
+  if (!headersObj.isNull()) {
+    for (JsonPairConst kv : headersObj) {
+      if (extraHeaders.size() >= MAX_WEBHOOK_HEADERS) {
+        break;
+      }
+      const char* valStr = kv.value().as<const char*>();
+      if (valStr == nullptr) {
+        continue;
+      }
+      const std::string name = trimCopy(kv.key().c_str());
+      const std::string value = trimCopy(valStr);
+      if (isValidHeaderToken(name, value)) {
+        WebhookHeader hdr;
+        hdr.name = name;
+        hdr.value = value;
+        extraHeaders.push_back(std::move(hdr));
+      }
+    }
+  }
+
+  if (!buildHaServiceWebhook(haCreds.url, haCreds.token, domain, service, entityId, serviceData,
+                             extraHeaders, outWebhook)) {
+    return false;
+  }
+  if (outEntityId != nullptr) {
+    *outEntityId = entityId;
+  }
+  return true;
+}
+
+bool parseCommandObject(JsonObjectConst obj, const HaCredentials& haCreds,
+                        const HaDeviceDefaults& devHa, IrCommand* out) {
   if (out == nullptr) {
     return false;
   }
@@ -647,6 +750,11 @@ bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
         if (!parseWebhookObject(stepObj, &step.webhook)) {
           continue;
         }
+      } else if (!stepObj["domain"].isNull() || !stepObj["service"].isNull() ||
+                 !stepObj["entity_id"].isNull()) {
+        if (!parseHaShorthandObject(stepObj, haCreds, HaDeviceDefaults{}, &step.webhook, nullptr)) {
+          continue;
+        }
       }
       if (step.hasAction() || step.delayMs > 0) {
         cmd.macroSteps.push_back(std::move(step));
@@ -661,6 +769,18 @@ bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
 
   if (!obj["url"].isNull()) {
     if (!parseWebhookObject(obj, &cmd.webhook)) {
+      return false;
+    }
+    const char* entityRaw = obj["entity_id"].as<const char*>();
+    if (entityRaw != nullptr && entityRaw[0] != '\0') {
+      normalizeHaEntityId(entityRaw, &cmd.haEntityId);
+    }
+    *out = std::move(cmd);
+    return true;
+  }
+
+  if (!obj["domain"].isNull() || !obj["service"].isNull() || !obj["entity_id"].isNull()) {
+    if (!parseHaShorthandObject(obj, haCreds, devHa, &cmd.webhook, &cmd.haEntityId)) {
       return false;
     }
     *out = std::move(cmd);
@@ -702,7 +822,8 @@ bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
   return true;
 }
 
-bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig* config,
+bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig,
+                       const HaCredentials& fallbackHa, LoadedConfig* config,
                        std::vector<PendingHybridRef>* pendingHybrids, bool* includeDefaultsOut) {
   if (isMainConfig) {
     const char* bleName = doc["ble_name"].as<const char*>();
@@ -742,7 +863,28 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     if (doc["stt_submit"].is<bool>()) {
       config->sttSubmit = doc["stt_submit"].as<bool>();
     }
+    const char* haUrlRaw = doc["ha_url"].as<const char*>();
+    if (haUrlRaw != nullptr && haUrlRaw[0] != '\0') {
+      std::string normUrl;
+      if (normalizeHaBaseUrl(haUrlRaw, &normUrl)) {
+        config->haUrl = std::move(normUrl);
+      }
+    }
+    const char* haTokenRaw = doc["ha_token"].as<const char*>();
+    if (haTokenRaw != nullptr && haTokenRaw[0] != '\0') {
+      std::string normToken;
+      if (sanitizeHaToken(haTokenRaw, &normToken)) {
+        config->haToken = std::move(normToken);
+      }
+    }
+    if (doc["ha_state_poll"].is<bool>()) {
+      config->haStatePoll = doc["ha_state_poll"].as<bool>();
+    }
   }
+
+  HaCredentials effectiveHa;
+  effectiveHa.url = !config->haUrl.empty() ? config->haUrl : fallbackHa.url;
+  effectiveHa.token = !config->haToken.empty() ? config->haToken : fallbackHa.token;
 
   JsonArrayConst devArr = doc["devices"].as<JsonArrayConst>();
   const bool hasDevicesArray = !devArr.isNull() && devArr.size() > 0;
@@ -767,9 +909,12 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
 
     Device device;
     device.name = nameStr;
+    device.haStatePoll = config->haStatePoll;
     const char* modeStr = devObj["mode"].as<const char*>();
     const std::string modeLower = modeStr != nullptr ? toLowerCopy(modeStr) : std::string();
     const bool isMacroMode = modeLower == "macro";
+    const bool isHaMode =
+        modeLower == "ha" || modeLower == "home_assistant" || modeLower == "homeassistant";
     if (modeLower == "ble") {
       device.mode = DeviceMode::BLE_KEYBOARD;
       uint64_t slotVal = 0;
@@ -787,10 +932,25 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
       if (devNpUrl != nullptr && devNpUrl[0] != '\0' && parseHttpUrl(devNpUrl, nullptr)) {
         device.nowPlayingUrl = trimCopy(devNpUrl);
       }
-    } else if (modeLower == "webhook") {
+    } else if (modeLower == "webhook" || isHaMode) {
       device.mode = DeviceMode::WEBHOOK;
     } else {
       device.mode = DeviceMode::IR;
+    }
+
+    HaDeviceDefaults devHa;
+    const char* devDomain = devObj["domain"].as<const char*>();
+    if (devDomain != nullptr && devDomain[0] != '\0') {
+      isValidHaIdentifier(devDomain, &devHa.domain);
+    }
+    const char* devService = devObj["service"].as<const char*>();
+    if (devService != nullptr && devService[0] != '\0') {
+      isValidHaIdentifier(devService, &devHa.service);
+    }
+    if (devObj["state_poll"].is<bool>()) {
+      device.haStatePoll = devObj["state_poll"].as<bool>();
+    } else if (devObj["ha_state_poll"].is<bool>()) {
+      device.haStatePoll = devObj["ha_state_poll"].as<bool>();
     }
 
     uint16_t defaultAccent = Theme::ACCENT_TV;
@@ -809,7 +969,7 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     } else if (device.mode == DeviceMode::BLE_KEYBOARD) {
       device.subtitle = "BLE Keyboard";
     } else if (device.mode == DeviceMode::WEBHOOK) {
-      device.subtitle = "Webhooks";
+      device.subtitle = isHaMode ? "Home Assistant" : "Webhooks";
     } else if (isMacroMode) {
       device.subtitle = "Macros";
     } else {
@@ -820,7 +980,7 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     if (!cmdArr.isNull()) {
       for (JsonObjectConst cmdObj : cmdArr) {
         IrCommand cmd;
-        if (parseCommandObject(cmdObj, &cmd)) {
+        if (parseCommandObject(cmdObj, effectiveHa, devHa, &cmd)) {
           device.commands.push_back(std::move(cmd));
         }
       }
@@ -841,7 +1001,7 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     } else if (hybridVar.is<JsonArrayConst>()) {
       for (JsonObjectConst hObj : hybridVar.as<JsonArrayConst>()) {
         IrCommand cmd;
-        if (parseCommandObject(hObj, &cmd)) {
+        if (parseCommandObject(hObj, effectiveHa, devHa, &cmd)) {
           device.hybridIrCommands.push_back(std::move(cmd));
         }
       }
@@ -855,7 +1015,8 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
 }
 
 #ifdef ARDUINO
-bool loadJsonFile(fs::FS& fs, const char* path, bool isMainConfig, LoadedConfig* config,
+bool loadJsonFile(fs::FS& fs, const char* path, bool isMainConfig,
+                  const HaCredentials& fallbackHa, LoadedConfig* config,
                   std::vector<PendingHybridRef>* pendingHybrids, bool* includeDefaultsOut) {
   File file = fs.open(path, FILE_READ);
   if (!file || file.isDirectory()) {
@@ -869,7 +1030,8 @@ bool loadJsonFile(fs::FS& fs, const char* path, bool isMainConfig, LoadedConfig*
     return false;
   }
 
-  return parseJsonDocument(doc, isMainConfig, config, pendingHybrids, includeDefaultsOut);
+  return parseJsonDocument(doc, isMainConfig, fallbackHa, config, pendingHybrids,
+                           includeDefaultsOut);
 }
 
 bool readLineFromFile(fs::File& file, std::string* lineOut) {
@@ -1104,7 +1266,7 @@ bool dirHasRemoteFiles(fs::FS& fs, const char* dirPath) {
   return false;
 }
 
-void scanRemotesDir(fs::FS& fs, LoadedConfig* config,
+void scanRemotesDir(fs::FS& fs, const HaCredentials& fallbackHa, LoadedConfig* config,
                     std::vector<PendingHybridRef>* pendingHybrids) {
   File dir = fs.open(REMOTES_DIR_PATH);
   if (!dir || !dir.isDirectory()) {
@@ -1131,7 +1293,7 @@ void scanRemotesDir(fs::FS& fs, LoadedConfig* config,
   std::sort(paths.begin(), paths.end());
   for (const auto& path : paths) {
     if (endsWithIgnoreCase(path, ".json")) {
-      loadJsonFile(fs, path.c_str(), false, config, pendingHybrids, nullptr);
+      loadJsonFile(fs, path.c_str(), false, fallbackHa, config, pendingHybrids, nullptr);
     } else if (endsWithIgnoreCase(path, ".ir")) {
       Device dev;
       if (loadFlipperIrFile(fs, path.c_str(), &dev)) {
@@ -1185,7 +1347,8 @@ void resolveHybridLinks(LoadedConfig* config, const std::vector<PendingHybridRef
 }
 
 #ifdef ARDUINO
-bool loadFromFs(fs::FS& fs, ConfigSource source, LoadedConfig* outConfig) {
+bool loadFromFs(fs::FS& fs, ConfigSource source, const HaCredentials& fallbackHa,
+                LoadedConfig* outConfig) {
   const bool hasMainJson = fs.exists(CONFIG_JSON_PATH);
   const bool hasRemotes = dirHasRemoteFiles(fs, REMOTES_DIR_PATH);
   if (!hasMainJson && !hasRemotes) {
@@ -1199,10 +1362,11 @@ bool loadFromFs(fs::FS& fs, ConfigSource source, LoadedConfig* outConfig) {
   bool includeDefaults = !hasMainJson;
 
   if (hasMainJson) {
-    loadJsonFile(fs, CONFIG_JSON_PATH, true, &config, &pendingHybrids, &includeDefaults);
+    loadJsonFile(fs, CONFIG_JSON_PATH, true, fallbackHa, &config, &pendingHybrids,
+                 &includeDefaults);
   }
   if (hasRemotes) {
-    scanRemotesDir(fs, &config, &pendingHybrids);
+    scanRemotesDir(fs, fallbackHa, &config, &pendingHybrids);
   }
 
   if (includeDefaults) {
@@ -1294,7 +1458,8 @@ std::vector<Device> buildDefaultDevices() {
   return {std::move(appleTv), std::move(bleRemote), std::move(lgTv)};
 }
 
-bool parseConfigJsonText(const char* jsonText, LoadedConfig* outConfig) {
+bool parseConfigJsonText(const char* jsonText, LoadedConfig* outConfig,
+                         const HaCredentials& fallbackHa) {
   if (jsonText == nullptr || outConfig == nullptr) {
     return false;
   }
@@ -1308,10 +1473,11 @@ bool parseConfigJsonText(const char* jsonText, LoadedConfig* outConfig) {
   LoadedConfig config;
   config.source = ConfigSource::BUILTIN;
   config.bleDeviceName = BLE_DEVICE_NAME;
+  const HaCredentials normFallback = normalizeHaCredentials(fallbackHa);
   std::vector<PendingHybridRef> pendingHybrids;
   bool includeDefaults = false;
 
-  parseJsonDocument(doc, true, &config, &pendingHybrids, &includeDefaults);
+  parseJsonDocument(doc, true, normFallback, &config, &pendingHybrids, &includeDefaults);
   if (includeDefaults) {
     mergeDefaultDevices(&config);
   }
@@ -1454,21 +1620,24 @@ fs::FS* resolveStorageFs(bool formatLittleFsOnFail, ConfigStorageTarget* targetO
 }
 #endif
 
-LoadedConfig loadDeviceConfig() {
+LoadedConfig loadDeviceConfig(const HaCredentials& fallbackHa) {
   LoadedConfig loaded;
 
 #ifdef ARDUINO
+  const HaCredentials normFallback = normalizeHaCredentials(fallbackHa);
   if (ensureSdMounted(true)) {
-    if (loadFromFs(SD, ConfigSource::SD_CARD, &loaded)) {
+    if (loadFromFs(SD, ConfigSource::SD_CARD, normFallback, &loaded)) {
       return loaded;
     }
   }
 
   if (ensureLittleFsMounted(false)) {
-    if (loadFromFs(LittleFS, ConfigSource::LITTLEFS, &loaded)) {
+    if (loadFromFs(LittleFS, ConfigSource::LITTLEFS, normFallback, &loaded)) {
       return loaded;
     }
   }
+#else
+  (void)fallbackHa;
 #endif
 
   loaded.devices = buildDefaultDevices();

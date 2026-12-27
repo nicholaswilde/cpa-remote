@@ -535,6 +535,9 @@ inline void populateDevicesJson(JsonDocument& doc, const std::vector<Device>& de
         } else if (cmd.isWebhook()) {
           cmdObj["transport"] = "webhook";
           cmdObj["method"] = cmd.webhook.method;
+          if (!cmd.haEntityId.empty()) {
+            cmdObj["entity_id"] = cmd.haEntityId;
+          }
           cmdObj["has_signal"] = true;
         } else {
           cmdObj["transport"] = "ir";

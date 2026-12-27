@@ -16,7 +16,7 @@ constexpr size_t MAX_WEBHOOK_URL_LEN = 256;
 constexpr size_t MAX_WEBHOOK_BODY_LEN = 1024;
 constexpr size_t MAX_WEBHOOK_HEADERS = 4;
 constexpr size_t MAX_WEBHOOK_HEADER_NAME = 48;
-constexpr size_t MAX_WEBHOOK_HEADER_VALUE = 192;
+constexpr size_t MAX_WEBHOOK_HEADER_VALUE = 512;
 constexpr size_t MAX_NOW_PLAYING_LEN = 40;
 constexpr size_t MAX_HTTP_RESPONSE_BYTES = 2048;
 

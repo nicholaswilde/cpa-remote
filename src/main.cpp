@@ -10,6 +10,7 @@
 #include "ble_remote.h"
 #include "config.h"
 #include "config_loader.h"
+#include "ha_utils.h"
 #include "imu_gesture.h"
 #include "ir_learn_utils.h"
 #include "ir_learner.h"
@@ -143,6 +144,7 @@ uint32_t pendingMacroWebhookDelayMs = 0;
 std::string nowPlayingText;
 uint32_t lastNowPlayingPollMs = 0;
 uint32_t lastBleStatusChangeMs = 0;
+HaStateTracker haStateTracker;
 LanSttStream lanSttStream;
 int16_t voicePcmBuf[2][VOICE_CHUNK_SAMPLES];
 size_t voiceReadIdx = 0;
@@ -159,6 +161,21 @@ ImuGestureDetector imuGesture;
 
 std::string effectiveSttUrl() {
   return !appConfig.sttUrl.empty() ? appConfig.sttUrl : appPrefs.sttUrl;
+}
+
+HaCredentials storedHaCredentials() {
+  HaCredentials creds;
+  creds.url = appPrefs.haUrl;
+  creds.token = appPrefs.haToken;
+  return creds;
+}
+
+std::string effectiveHaUrl() {
+  return !appConfig.haUrl.empty() ? appConfig.haUrl : appPrefs.haUrl;
+}
+
+std::string effectiveHaToken() {
+  return !appConfig.haToken.empty() ? appConfig.haToken : appPrefs.haToken;
 }
 
 const char* sttSourceLabel() {
@@ -340,7 +357,14 @@ void renderCurrentScreen() {
                     voiceState == VoicePttState::IDLE ? nullptr : &voiceOverlay,
                     appPrefs.voiceSttEnabled);
   } else {
-    uiDrawRemote(appConfig.devices[selectedDevice], statusText, batteryPct, remotePage, wifiState);
+    const Device& dev = appConfig.devices[selectedDevice];
+    if (HaStateTracker::hasTrackableEntities(dev)) {
+      std::vector<HaEntityState> cmdStates;
+      haStateTracker.buildCommandStates(dev, &cmdStates);
+      uiDrawRemote(dev, statusText, batteryPct, remotePage, wifiState, &cmdStates);
+    } else {
+      uiDrawRemote(dev, statusText, batteryPct, remotePage, wifiState, nullptr);
+    }
   }
 }
 
@@ -350,7 +374,7 @@ void setStatus(const char* prefix, const char* label) {
 }
 
 void fireWebhookAction(const WebhookAction& action, const std::string& label, bool fromMacro,
-                       bool fromApi) {
+                       bool fromApi, const std::string& entityId = std::string()) {
   if (wifiManager.getState() != WifiState::CONNECTED) {
     formatWebhookStatus(-1, label, "Wi-Fi Off", statusText, sizeof(statusText));
     playErrorTone();
@@ -363,7 +387,7 @@ void fireWebhookAction(const WebhookAction& action, const std::string& label, bo
 
   wifiManager.touchActivity();
   std::string err;
-  if (!lanHttpStartWebhook(action, label, fromMacro, fromApi, &err)) {
+  if (!lanHttpStartWebhook(action, label, fromMacro, fromApi, &err, entityId)) {
     formatWebhookStatus(-1, label, err.empty() ? "Err" : err.c_str(), statusText,
                         sizeof(statusText));
     playErrorTone();
@@ -647,7 +671,7 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
     return false;
   }
   if (cmd->isWebhook()) {
-    fireWebhookAction(cmd->webhook, cmd->label, false, false);
+    fireWebhookAction(cmd->webhook, cmd->label, false, false, cmd->haEntityId);
     renderCurrentScreen();
     return false;
   }
@@ -666,8 +690,10 @@ void openSelectedRemote(bool persistToNvs) {
     abortVoicePtt(nullptr, false);
   }
   nowPlayingText.clear();
-  lastNowPlayingPollMs = millis() - NOW_PLAYING_POLL_INTERVAL_MS + NOW_PLAYING_INITIAL_DELAY_MS;
-  lastBleStatusChangeMs = millis();
+  const uint32_t openNowMs = millis();
+  lastNowPlayingPollMs = openNowMs - NOW_PLAYING_POLL_INTERVAL_MS + NOW_PLAYING_INITIAL_DELAY_MS;
+  haStateTracker.reset(openNowMs);
+  lastBleStatusChangeMs = openNowMs;
   currentScreen = ScreenState::REMOTE;
   remotePage = 0;
   if (persistToNvs) {
@@ -712,8 +738,9 @@ bool reloadAppConfig() {
   if (voiceState != VoicePttState::IDLE) {
     abortVoicePtt(nullptr, false);
   }
-  appConfig = loadDeviceConfig();
+  appConfig = loadDeviceConfig(storedHaCredentials());
   appendSettingsCard(appConfig);
+  haStateTracker.reset(millis());
   wifiManager.setConfigSource(configSourceLabel(appConfig.source));
 
   const size_t settingsIdx = appConfig.devices.size() - 1;
@@ -867,7 +894,7 @@ void executeApiSendRequest(const RemoteSendRequest& req) {
     setStatus("API Macro: ", req.label.c_str());
     playClickTone();
   } else if (req.transport == ApiCommandTransport::WEBHOOK) {
-    fireWebhookAction(req.irCommand.webhook, req.label, false, true);
+    fireWebhookAction(req.irCommand.webhook, req.label, false, true, req.irCommand.haEntityId);
   } else if (req.transport == ApiCommandTransport::BLE_TYPE_TEXT) {
     if (appPrefs.bleEnabled && bleIsConnected()) {
       bleTextTyper.start(req.text, req.clearBeforeType, req.submitAfterType, millis());
@@ -1546,7 +1573,7 @@ void setup() {
   appPrefs = loadAppPrefs();
   M5Cardputer.Display.setBrightness(appPrefs.brightness);
 
-  appConfig = loadDeviceConfig();
+  appConfig = loadDeviceConfig(storedHaCredentials());
   appendSettingsCard(appConfig);
   irsend.begin();
   uiInit();
@@ -1582,6 +1609,35 @@ void setup() {
     return true;
   };
   wifiHooks.isSttEnabled = []() -> bool { return appPrefs.voiceSttEnabled; };
+  wifiHooks.getHaUrl = []() -> std::string { return effectiveHaUrl(); };
+  wifiHooks.hasHaToken = []() -> bool { return !effectiveHaToken().empty(); };
+  wifiHooks.setHaConfig = [](const std::string& rawUrl, bool updateToken,
+                             const std::string& rawToken, std::string* errOut) -> bool {
+    const std::string trimmedUrl = webhook_detail::trimAscii(rawUrl);
+    std::string normUrl;
+    if (!trimmedUrl.empty()) {
+      if (!normalizeHaBaseUrl(trimmedUrl, &normUrl, errOut)) {
+        return false;
+      }
+    }
+
+    std::string normToken;
+    if (updateToken) {
+      if (!sanitizeHaToken(rawToken, &normToken, errOut)) {
+        return false;
+      }
+    }
+
+    appPrefs.haUrl = normUrl;
+    saveHaUrl(normUrl);
+    if (updateToken) {
+      appPrefs.haToken = normToken;
+      saveHaToken(normToken);
+    }
+    reloadAppConfig();
+    pendingUiRefresh = true;
+    return true;
+  };
   wifiManager.setAppHooks(wifiHooks);
   wifiManager.setIdleTimeoutSec(appPrefs.wifiTimeoutSec);
   wifiManager.begin(configSourceLabel(appConfig.source));
@@ -1637,6 +1693,9 @@ void loop() {
       } else {
         playErrorTone();
       }
+      if (httpRes.ok && !httpRes.entityId.empty()) {
+        haStateTracker.scheduleRefresh(httpRes.entityId, now, HA_POST_ACTION_REFRESH_MS);
+      }
       if (httpRes.fromMacro && macroRunner.isActive()) {
         macroRunner.delayNextStepFrom(now, pendingMacroWebhookDelayMs);
         pendingMacroWebhookDelayMs = 0;
@@ -1653,6 +1712,16 @@ void loop() {
       if (nowPlayingText != prevNp && currentScreen == ScreenState::REMOTE &&
           !appConfig.devices.empty() &&
           appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD &&
+          voiceState == VoicePttState::IDLE) {
+        renderCurrentScreen();
+      }
+    } else if (httpRes.kind == LanHttpKind::HA_STATE) {
+      const HaEntityState state =
+          httpRes.ok ? parseHaEntityStateJson(httpRes.body) : HaEntityState::UNKNOWN;
+      if (haStateTracker.recordResult(httpRes.entityId, state, now) &&
+          currentScreen == ScreenState::REMOTE && !appConfig.devices.empty() &&
+          appConfig.devices[selectedDevice].mode != DeviceMode::BLE_KEYBOARD &&
+          appConfig.devices[selectedDevice].mode != DeviceMode::SETTINGS &&
           voiceState == VoicePttState::IDLE) {
         renderCurrentScreen();
       }
@@ -1924,7 +1993,32 @@ void loop() {
         !bleTextTyper.isActive() &&
         hasElapsedMs(now, lastNowPlayingPollMs, NOW_PLAYING_POLL_INTERVAL_MS)) {
       lastNowPlayingPollMs = now;
-      lanHttpStartNowPlaying(npUrl);
+      const std::string haUrl = effectiveHaUrl();
+      const std::string haToken = effectiveHaToken();
+      std::string authHeader;
+      if (!haUrl.empty() && !haToken.empty() && isSameHttpOrigin(npUrl, haUrl)) {
+        authHeader = formatHaAuthHeader(haToken);
+      }
+      lanHttpStartNowPlaying(npUrl, authHeader);
+    }
+  } else if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty() &&
+             appConfig.devices[selectedDevice].mode != DeviceMode::BLE_KEYBOARD &&
+             appConfig.devices[selectedDevice].mode != DeviceMode::SETTINGS) {
+    const Device& activeDev = appConfig.devices[selectedDevice];
+    if (activeDev.haStatePoll && displayPowerState == DisplayPowerState::ACTIVE &&
+        currentWifiState == WifiState::CONNECTED && voiceState == VoicePttState::IDLE &&
+        !lanHttpIsBusy() && !macroRunner.isActive() && !bleTextTyper.isActive()) {
+      const std::string haUrl = effectiveHaUrl();
+      if (!haUrl.empty()) {
+        std::string pollEntity;
+        if (haStateTracker.nextEntityToPoll(activeDev, remotePage, COMMANDS_PER_PAGE, now,
+                                            &pollEntity)) {
+          std::string stateUrl;
+          if (buildHaStateUrl(haUrl, pollEntity, &stateUrl)) {
+            lanHttpStartHaState(stateUrl, formatHaAuthHeader(effectiveHaToken()), pollEntity);
+          }
+        }
+      }
     }
   }
 
@@ -2095,6 +2189,7 @@ void loop() {
             const size_t totalPages =
                 (activeDevice.commands.size() + COMMANDS_PER_PAGE - 1) / COMMANDS_PER_PAGE;
             remotePage = (remotePage + 1) % totalPages;
+            haStateTracker.onPageChanged(now);
             renderCurrentScreen();
             delay(10);
             return;

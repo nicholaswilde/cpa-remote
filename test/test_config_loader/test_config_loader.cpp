@@ -8,6 +8,7 @@
 #include "config.h"
 #include "config_loader.h"
 #include "devices.h"
+#include "ha_utils.h"
 #include "macro_runner.h"
 #include "web_api_utils.h"
 #include "webhook_utils.h"
@@ -1078,6 +1079,139 @@ void test_json_validation_limits_and_edge_cases() {
   TEST_ASSERT_EQUAL_UINT32(MAX_MACRO_STEPS, macro.commands[0].macroSteps.size());
 }
 
+void test_home_assistant_shorthand_and_nvs_fallback() {
+  const std::string longJwt = "testjwt." + std::string(240, 'z');
+  const std::string json = R"({
+        "include_defaults": false,
+        "ha_url": "http://192.168.1.50:8123/",
+        "ha_state_poll": true,
+        "devices": [
+          {
+            "name": "Lights",
+            "mode": "ha",
+            "domain": "light",
+            "service": "toggle",
+            "commands": [
+              { "key": "1", "label": "Living", "entity_id": "light.living_room" },
+              {
+                "key": "2",
+                "label": "Dim Desk",
+                "service": "turn_on",
+                "entity_id": "light.desk",
+                "data": { "brightness_pct": 30 }
+              },
+              { "key": "3", "label": "Fan", "entity_id": "switch.fan", "domain": "switch" },
+              {
+                "key": "4",
+                "label": "Raw Hook",
+                "url": "http://192.168.1.50:8123/api/webhook/custom",
+                "entity_id": "light.kitchen"
+              },
+              { "key": "5", "label": "Bad Entity", "entity_id": "not_an_entity" }
+            ]
+          },
+          {
+            "name": "Scenes",
+            "mode": "home_assistant",
+            "state_poll": false,
+            "commands": [
+              { "key": "1", "label": "Movie", "entity_id": "script.movie_night", "service": "turn_on" },
+              { "key": "2", "label": "Missing Svc", "entity_id": "light.hall" }
+            ]
+          },
+          {
+            "name": "Routines",
+            "mode": "macro",
+            "commands": [
+              {
+                "key": "1",
+                "label": "Evening",
+                "steps": [
+                  { "label": "Lamp On", "entity_id": "light.lamp", "service": "turn_on", "delay_ms": 200 },
+                  { "label": "Invalid Step", "entity_id": "light.hall" }
+                ]
+              }
+            ]
+          }
+        ]
+      })";
+
+  // Token provided via NVS fallback instead of JSON
+  HaCredentials fallbackHa;
+  fallbackHa.url = "http://10.0.0.5:8123";
+  fallbackHa.token = longJwt;
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(json.c_str(), &cfg, fallbackHa));
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123", cfg.haUrl.c_str());
+  TEST_ASSERT_TRUE(cfg.haToken.empty());
+  TEST_ASSERT_TRUE(cfg.haStatePoll);
+  TEST_ASSERT_EQUAL_UINT32(3, cfg.devices.size());
+
+  const Device& lights = cfg.devices[0];
+  TEST_ASSERT_EQUAL(DeviceMode::WEBHOOK, lights.mode);
+  TEST_ASSERT_EQUAL_STRING("Home Assistant", lights.subtitle.c_str());
+  TEST_ASSERT_TRUE(lights.haStatePoll);
+  TEST_ASSERT_EQUAL_UINT32(4, lights.commands.size());
+
+  const IrCommand* living = findCmdByLabel(lights, "Living");
+  TEST_ASSERT_NOT_NULL(living);
+  TEST_ASSERT_TRUE(living->isWebhook());
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/services/light/toggle",
+                           living->webhook.url.c_str());
+  TEST_ASSERT_EQUAL_STRING("light.living_room", living->haEntityId.c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"entity_id\":\"light.living_room\"}", living->webhook.body.c_str());
+  TEST_ASSERT_EQUAL_UINT32(1, living->webhook.headers.size());
+  TEST_ASSERT_EQUAL_STRING((std::string("Bearer ") + longJwt).c_str(),
+                           living->webhook.headers[0].value.c_str());
+
+  const IrCommand* dimDesk = findCmdByLabel(lights, "Dim Desk");
+  TEST_ASSERT_NOT_NULL(dimDesk);
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/services/light/turn_on",
+                           dimDesk->webhook.url.c_str());
+  JsonDocument dimBody;
+  TEST_ASSERT_FALSE(deserializeJson(dimBody, dimDesk->webhook.body));
+  TEST_ASSERT_EQUAL_INT(30, dimBody["brightness_pct"].as<int>());
+  TEST_ASSERT_EQUAL_STRING("light.desk", dimBody["entity_id"].as<const char*>());
+
+  const IrCommand* fan = findCmdByLabel(lights, "Fan");
+  TEST_ASSERT_NOT_NULL(fan);
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/services/switch/toggle",
+                           fan->webhook.url.c_str());
+
+  const IrCommand* rawHook = findCmdByLabel(lights, "Raw Hook");
+  TEST_ASSERT_NOT_NULL(rawHook);
+  TEST_ASSERT_EQUAL_STRING("light.kitchen", rawHook->haEntityId.c_str());
+
+  const Device& scenes = cfg.devices[1];
+  TEST_ASSERT_FALSE(scenes.haStatePoll);
+  TEST_ASSERT_EQUAL_UINT32(1, scenes.commands.size());
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/services/script/turn_on",
+                           scenes.commands[0].webhook.url.c_str());
+
+  const Device& routines = cfg.devices[2];
+  TEST_ASSERT_EQUAL_UINT32(1, routines.commands[0].macroSteps.size());
+  TEST_ASSERT_EQUAL_STRING("http://192.168.1.50:8123/api/services/light/turn_on",
+                           routines.commands[0].macroSteps[0].webhook.url.c_str());
+
+  // Missing ha_url with no fallback must reject HA shorthand
+  const char* noUrlJson = R"({
+        "include_defaults": false,
+        "devices": [
+          {
+            "name": "NoHaUrl",
+            "mode": "ha",
+            "commands": [
+              { "key": "1", "label": "Lamp", "domain": "light", "service": "toggle", "entity_id": "light.lamp" }
+            ]
+          }
+        ]
+      })";
+  LoadedConfig noUrlCfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(noUrlJson, &noUrlCfg));
+  TEST_ASSERT_TRUE(noUrlCfg.devices[0].commands.empty());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1100,5 +1234,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_enum_labels_and_native_storage_stubs);
   RUN_TEST(test_flipper_ir_auto_keys_and_edge_cases);
   RUN_TEST(test_json_validation_limits_and_edge_cases);
+  RUN_TEST(test_home_assistant_shorthand_and_nvs_fallback);
   return UNITY_END();
 }

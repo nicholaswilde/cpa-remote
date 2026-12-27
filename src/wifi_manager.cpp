@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "config.h"
+#include "ha_utils.h"
 #include "power_policy.h"
 #include "voice_stt_utils.h"
 #include "web_api_utils.h"
@@ -534,6 +535,11 @@ struct WifiManager::Impl {
     html.replace("%AP_SSID%", htmlEscape(apSsid));
     const std::string sttUrl = appHooks.getSttUrl != nullptr ? appHooks.getSttUrl() : std::string();
     html.replace("%STT_URL%", htmlEscape(String(sttUrl.c_str())));
+    const std::string haUrl = appHooks.getHaUrl != nullptr ? appHooks.getHaUrl() : std::string();
+    const bool haTokSet = appHooks.hasHaToken != nullptr ? appHooks.hasHaToken() : false;
+    html.replace("%HA_URL%", htmlEscape(String(haUrl.c_str())));
+    html.replace("%HA_TOKEN_PH%",
+                 haTokSet ? "Token saved (leave blank to keep)" : "Long-lived access token");
     html.replace("%DEVICE_NAME%", DEVICE_DISPLAY_NAME);
     webServer->send(200, "text/html", html);
   }
@@ -1072,6 +1078,71 @@ struct WifiManager::Impl {
     sendJsonDoc(200, doc);
   }
 
+  void handleApiHaConfig() {
+    touchActivity();
+    if (appHooks.setHaConfig == nullptr) {
+      sendJsonError(503, "HA config unavailable");
+      return;
+    }
+
+    std::string url;
+    std::string token;
+    bool hasTokenField = false;
+    bool clearToken = false;
+
+    const String rawBody = webServer->arg("plain");
+    if (rawBody.length() > 0) {
+      JsonDocument reqDoc;
+      const DeserializationError err = deserializeJson(reqDoc, rawBody);
+      if (err || !reqDoc.is<JsonObject>()) {
+        sendJsonError(400, "Invalid JSON body");
+        return;
+      }
+      if (reqDoc["url"].is<const char*>()) {
+        url = reqDoc["url"].as<const char*>();
+      }
+      if (reqDoc["token"].is<const char*>()) {
+        token = reqDoc["token"].as<const char*>();
+        hasTokenField = true;
+      }
+      if (reqDoc["clear_token"].is<bool>()) {
+        clearToken = reqDoc["clear_token"].as<bool>();
+      }
+    } else {
+      if (webServer->hasArg("url")) {
+        url = webServer->arg("url").c_str();
+      }
+      if (webServer->hasArg("token")) {
+        token = webServer->arg("token").c_str();
+        hasTokenField = true;
+      }
+      if (webServer->hasArg("clear_token")) {
+        const String clearArg = webServer->arg("clear_token");
+        clearToken = (clearArg == "1" || clearArg == "true" || clearArg == "on");
+      }
+    }
+
+    const bool updateToken = clearToken || hasTokenField;
+    if (clearToken) {
+      token.clear();
+    }
+
+    std::string errMsg;
+    if (!appHooks.setHaConfig(url, updateToken, token, &errMsg)) {
+      sendJsonError(400, errMsg.empty() ? "Invalid HA config" : errMsg.c_str());
+      return;
+    }
+
+    const std::string savedUrl = appHooks.getHaUrl != nullptr ? appHooks.getHaUrl() : std::string();
+    const bool tokenSet = appHooks.hasHaToken != nullptr ? appHooks.hasHaToken() : false;
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["ha_url"] = savedUrl;
+    doc["ha_configured"] = !savedUrl.empty();
+    doc["ha_token_set"] = tokenSet;
+    sendJsonDoc(200, doc);
+  }
+
   void handleApiStatus() {
     touchActivity();
     JsonDocument doc;
@@ -1090,6 +1161,11 @@ struct WifiManager::Impl {
     doc["stt_enabled"] = appHooks.isSttEnabled != nullptr ? appHooks.isSttEnabled() : false;
     doc["stt_configured"] = !sttUrl.empty();
     doc["stt_url"] = sttUrl;
+    const std::string haUrl = appHooks.getHaUrl != nullptr ? appHooks.getHaUrl() : std::string();
+    const bool haTokenSet = appHooks.hasHaToken != nullptr ? appHooks.hasHaToken() : false;
+    doc["ha_configured"] = !haUrl.empty();
+    doc["ha_url"] = haUrl;
+    doc["ha_token_set"] = haTokenSet;
 
     sendJsonDoc(200, doc);
   }
@@ -1163,6 +1239,7 @@ struct WifiManager::Impl {
     webServer->on("/api/send", HTTP_POST, [this]() { handleApiSend(); });
     webServer->on("/api/type", HTTP_POST, [this]() { handleApiType(); });
     webServer->on("/api/stt-config", HTTP_POST, [this]() { handleApiSttConfig(); });
+    webServer->on("/api/ha-config", HTTP_POST, [this]() { handleApiHaConfig(); });
     registerConfigRoutes();
 
     webServer->on("/reboot_ap", HTTP_GET, [this]() {

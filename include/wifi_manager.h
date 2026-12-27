@@ -57,6 +57,10 @@ struct WifiAppHooks {
   std::string (*getSttUrl)() = nullptr;
   bool (*setSttUrl)(const std::string& url, std::string* errorOut) = nullptr;
   bool (*isSttEnabled)() = nullptr;
+  std::string (*getHaUrl)() = nullptr;
+  bool (*hasHaToken)() = nullptr;
+  bool (*setHaConfig)(const std::string& url, bool updateToken, const std::string& token,
+                      std::string* errorOut) = nullptr;
 };
 
 class WifiManager {

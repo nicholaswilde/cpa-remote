@@ -595,6 +595,15 @@ void test_wave8_webhook_devices_json_and_resolve() {
   plex.webhook.headers.push_back({"Authorization", "Bearer top-secret"});
   apps.commands.push_back(plex);
 
+  IrCommand lamp;
+  lamp.key = '2';
+  lamp.label = "Living Lamp";
+  lamp.haEntityId = "light.living_room";
+  lamp.webhook.url = "http://192.168.1.50:8123/api/services/light/toggle";
+  lamp.webhook.method = "POST";
+  lamp.webhook.headers.push_back({"Authorization", "Bearer ha-secret-jwt"});
+  apps.commands.push_back(lamp);
+
   std::vector<Device> devices = {apps};
   JsonDocument doc;
   populateDevicesJson(doc, devices, ConfigSource::LITTLEFS, false, false);
@@ -603,7 +612,9 @@ void test_wave8_webhook_devices_json_and_resolve() {
   serializeJson(doc, serialized);
   // Secrets, headers, bodies, and raw URLs must not leak into /api/devices
   TEST_ASSERT_NULL(strstr(serialized.c_str(), "top-secret"));
+  TEST_ASSERT_NULL(strstr(serialized.c_str(), "ha-secret-jwt"));
   TEST_ASSERT_NULL(strstr(serialized.c_str(), "secret-token"));
+  TEST_ASSERT_NULL(strstr(serialized.c_str(), "/api/services/"));
   TEST_ASSERT_NULL(strstr(serialized.c_str(), "Authorization"));
 
   JsonObjectConst dev = doc["devices"][0];
@@ -612,6 +623,11 @@ void test_wave8_webhook_devices_json_and_resolve() {
   TEST_ASSERT_EQUAL_STRING("webhook", cmd["transport"].as<const char*>());
   TEST_ASSERT_EQUAL_STRING("POST", cmd["method"].as<const char*>());
   TEST_ASSERT_TRUE(cmd["has_signal"].as<bool>());
+  TEST_ASSERT_TRUE(cmd["entity_id"].isNull());
+
+  JsonObjectConst haCmd = dev["commands"][1];
+  TEST_ASSERT_EQUAL_STRING("webhook", haCmd["transport"].as<const char*>());
+  TEST_ASSERT_EQUAL_STRING("light.living_room", haCmd["entity_id"].as<const char*>());
 
   RemoteSendRequest req;
   std::string err;

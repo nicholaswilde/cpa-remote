@@ -20,6 +20,8 @@ AppPrefs loadAppPrefs() {
     out.flipMuteEnabled = prefs.getBool("imu_fm", false);
     out.voiceSttEnabled = prefs.getBool("stt_en", false);
     out.sttUrl = prefs.getString("stt_url", "").c_str();
+    out.haUrl = prefs.getString("ha_url", "").c_str();
+    out.haToken = prefs.getString("ha_tok", "").c_str();
     prefs.end();
   }
   return out;
@@ -124,6 +126,30 @@ void saveSttUrl(const std::string& url) {
       prefs.remove("stt_url");
     } else {
       prefs.putString("stt_url", url.c_str());
+    }
+    prefs.end();
+  }
+}
+
+void saveHaUrl(const std::string& url) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    if (url.empty()) {
+      prefs.remove("ha_url");
+    } else {
+      prefs.putString("ha_url", url.c_str());
+    }
+    prefs.end();
+  }
+}
+
+void saveHaToken(const std::string& token) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    if (token.empty()) {
+      prefs.remove("ha_tok");
+    } else {
+      prefs.putString("ha_tok", token.c_str());
     }
     prefs.end();
   }

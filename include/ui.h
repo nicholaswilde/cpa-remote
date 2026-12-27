@@ -7,6 +7,7 @@
 
 #include "app_prefs.h"
 #include "config.h"
+#include "ha_utils.h"
 #include "ir_types.h"
 #include "wifi_manager.h"
 
@@ -82,7 +83,8 @@ void uiReadRowRGB(int16_t y, uint8_t* rgbBuf);
 void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int batteryPct,
                     const char* sourceLabel = "", WifiState wifiState = WifiState::IDLE);
 void uiDrawRemote(const Device& device, const char* statusText, int batteryPct, size_t page = 0,
-                  WifiState wifiState = WifiState::IDLE);
+                  WifiState wifiState = WifiState::IDLE,
+                  const std::vector<HaEntityState>* commandStates = nullptr);
 void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const char* statusText,
                      int batteryPct, WifiState wifiState = WifiState::IDLE,
                      const char* nowPlayingText = nullptr,

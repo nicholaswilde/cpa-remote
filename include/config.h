@@ -70,8 +70,10 @@ namespace Theme {
 constexpr uint16_t BG = Catppuccin::Mocha::base;
 constexpr uint16_t SURFACE = Catppuccin::Mocha::surface0;
 constexpr uint16_t MANTLE = Catppuccin::Mocha::mantle;
+constexpr uint16_t CRUST = Catppuccin::Mocha::crust;
 constexpr uint16_t TEXT = Catppuccin::Mocha::text;
 constexpr uint16_t SUBTEXT = Catppuccin::Mocha::subtext0;
+constexpr uint16_t HA_ON = Catppuccin::Mocha::yellow;
 constexpr uint16_t ACCENT_APPLE_TV = Catppuccin::Mocha::blue;
 constexpr uint16_t ACCENT_BLE = Catppuccin::Mocha::teal;
 constexpr uint16_t ACCENT_TV = Catppuccin::Mocha::mauve;
