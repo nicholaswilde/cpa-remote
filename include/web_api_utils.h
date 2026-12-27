@@ -128,6 +128,32 @@ inline bool canonicalBleNavKey(char key, char* canonicalKeyOut, const char** can
       mapped = 'h';
       label = "HOME";
       break;
+    case ']':
+      label = "NEXT";
+      break;
+    case '[':
+      label = "PREV";
+      break;
+    case 's':
+    case 'S':
+      mapped = 's';
+      label = "SEARCH";
+      break;
+    case '=':
+    case '+':
+      mapped = '=';
+      label = "VOL+";
+      break;
+    case '-':
+    case '_':
+      mapped = '-';
+      label = "VOL-";
+      break;
+    case 'm':
+    case 'M':
+      mapped = 'm';
+      label = "MUTE";
+      break;
     default:
       return false;
   }
@@ -181,6 +207,37 @@ inline bool resolveBleNavAlias(const std::string& labelSpec, char* keyOut,
   if (norm == "home") {
     *keyOut = 'h';
     *labelOut = "HOME";
+    return true;
+  }
+  if (norm == "next" || norm == "nexttrack") {
+    *keyOut = ']';
+    *labelOut = "NEXT";
+    return true;
+  }
+  if (norm == "prev" || norm == "prevtrack" || norm == "previoustrack") {
+    *keyOut = '[';
+    *labelOut = "PREV";
+    return true;
+  }
+  if (norm == "search") {
+    *keyOut = 's';
+    *labelOut = "SEARCH";
+    return true;
+  }
+  if (norm == "vol+" || norm == "volup" || norm == "volumeup" || norm == "volume+") {
+    *keyOut = '=';
+    *labelOut = "VOL+";
+    return true;
+  }
+  if (norm == "vol-" || norm == "voldn" || norm == "voldown" || norm == "volumedown" ||
+      norm == "volumedn" || norm == "volume-") {
+    *keyOut = '-';
+    *labelOut = "VOL-";
+    return true;
+  }
+  if (norm == "mute") {
+    *keyOut = 'm';
+    *labelOut = "MUTE";
     return true;
   }
   return false;
@@ -399,14 +456,33 @@ inline void populateDevicesJson(JsonDocument& doc, const std::vector<Device>& de
         cmdObj["protocol"] = irProtocolName(cmd.protocol);
         cmdObj["has_signal"] = cmd.hasSignal();
       }
+      static constexpr char kExtraBleKeys[] = {']', '[', 's', '=', '-', 'm'};
+      static constexpr const char* kExtraBleLabels[] = {"NEXT", "PREV", "SEARCH",
+                                                        "VOL+", "VOL-", "MUTE"};
+      for (size_t i = 0; i < sizeof(kExtraBleKeys); ++i) {
+        const char k = kExtraBleKeys[i];
+        if (web_api_detail::findByKey(device.commands, k) == nullptr &&
+            web_api_detail::findByKey(device.hybridIrCommands, k) == nullptr) {
+          JsonObject cmdObj = cmds.add<JsonObject>();
+          cmdObj["key"] = formatApiKeyName(k);
+          cmdObj["label"] = kExtraBleLabels[i];
+          cmdObj["transport"] = "ble";
+        }
+      }
     } else {
       for (const auto& cmd : device.commands) {
         JsonObject cmdObj = cmds.add<JsonObject>();
         cmdObj["key"] = formatApiKeyName(cmd.key);
         cmdObj["label"] = cmd.label;
-        cmdObj["transport"] = "ir";
-        cmdObj["protocol"] = irProtocolName(cmd.protocol);
-        cmdObj["has_signal"] = cmd.hasSignal();
+        if (cmd.isMacro()) {
+          cmdObj["transport"] = "macro";
+          cmdObj["steps"] = cmd.macroSteps.size();
+          cmdObj["has_signal"] = true;
+        } else {
+          cmdObj["transport"] = "ir";
+          cmdObj["protocol"] = irProtocolName(cmd.protocol);
+          cmdObj["has_signal"] = cmd.hasSignal();
+        }
       }
     }
   }
@@ -443,7 +519,8 @@ inline ApiSendResolveStatus resolveRemoteApiCommand(const std::vector<Device>& d
                                                     const std::string& keySpec,
                                                     const std::string& labelSpec,
                                                     RemoteSendRequest* outRequest,
-                                                    std::string* errorOut = nullptr) {
+                                                    std::string* errorOut = nullptr,
+                                                    bool allowMacros = true) {
   const std::string devTrim = web_api_detail::trimAscii(deviceName);
   const std::string keyTrim = web_api_detail::trimAscii(keySpec);
   const std::string labelTrim = web_api_detail::trimAscii(labelSpec);
@@ -480,6 +557,20 @@ inline ApiSendResolveStatus resolveRemoteApiCommand(const std::vector<Device>& d
     if (cmd == nullptr) {
       web_api_detail::setError(errorOut, "Command not found");
       return ApiSendResolveStatus::COMMAND_NOT_FOUND;
+    }
+    if (cmd->isMacro()) {
+      if (!allowMacros) {
+        web_api_detail::setError(errorOut, "Nested macro not allowed");
+        return ApiSendResolveStatus::BAD_REQUEST;
+      }
+      if (outRequest != nullptr) {
+        outRequest->transport = ApiCommandTransport::MACRO;
+        outRequest->deviceName = device.name;
+        outRequest->label = cmd->label;
+        outRequest->key = cmd->key;
+        outRequest->irCommand = *cmd;
+      }
+      return ApiSendResolveStatus::OK;
     }
     if (!cmd->hasSignal()) {
       web_api_detail::setError(errorOut, "Command has no IR signal");

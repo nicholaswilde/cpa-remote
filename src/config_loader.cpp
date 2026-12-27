@@ -19,6 +19,7 @@
 
 #include "config.h"
 #include "devices.h"
+#include "macro_runner.h"
 #include "web_api_utils.h"
 
 namespace {
@@ -184,6 +185,22 @@ bool parseProtocol(const char* text, IrProtocol* out) {
     *out = IrProtocol::RC6;
     return true;
   }
+  if (lower == "panasonic" || lower == "kaseikyo") {
+    *out = IrProtocol::PANASONIC;
+    return true;
+  }
+  if (lower == "jvc") {
+    *out = IrProtocol::JVC;
+    return true;
+  }
+  if (lower == "denon") {
+    *out = IrProtocol::DENON;
+    return true;
+  }
+  if (lower == "sharp") {
+    *out = IrProtocol::SHARP;
+    return true;
+  }
   if (lower == "raw") {
     *out = IrProtocol::RAW;
     return true;
@@ -201,6 +218,14 @@ uint16_t defaultBitsForProtocol(IrProtocol proto) {
       return 20;
     case IrProtocol::LG:
       return 28;
+    case IrProtocol::PANASONIC:
+      return 48;
+    case IrProtocol::JVC:
+      return 16;
+    case IrProtocol::DENON:
+      return 15;
+    case IrProtocol::SHARP:
+      return 15;
     default:
       return 32;
   }
@@ -336,6 +361,66 @@ bool convertFlipperParsed(const std::string& protocolName, const uint8_t addr[4]
     out->code = ((static_cast<uint64_t>(addr[0]) & 0xFFULL) << 8) | cmd[0];
     return true;
   }
+  if (lower == "kaseikyo" || lower == "panasonic") {
+    const uint32_t address = static_cast<uint32_t>(addr[0]) |
+                             (static_cast<uint32_t>(addr[1]) << 8) |
+                             (static_cast<uint32_t>(addr[2]) << 16) |
+                             (static_cast<uint32_t>(addr[3]) << 24);
+    const uint16_t command = static_cast<uint16_t>(cmd[0] | (cmd[1] << 8));
+    const uint8_t id = static_cast<uint8_t>((address >> 24) & 0x03U);
+    const uint16_t vendorId = static_cast<uint16_t>((address >> 8) & 0xFFFFU);
+    const uint8_t genre1 = static_cast<uint8_t>((address >> 4) & 0x0FU);
+    const uint8_t genre2 = static_cast<uint8_t>(address & 0x0FU);
+    uint8_t d[6];
+    d[0] = static_cast<uint8_t>(vendorId & 0xFFU);
+    d[1] = static_cast<uint8_t>(vendorId >> 8);
+    uint8_t vp = static_cast<uint8_t>(d[0] ^ d[1]);
+    vp = static_cast<uint8_t>((vp & 0x0FU) ^ (vp >> 4));
+    d[2] = static_cast<uint8_t>((vp & 0x0FU) | (genre1 << 4));
+    d[3] = static_cast<uint8_t>((genre2 & 0x0FU) | ((command & 0x0FU) << 4));
+    d[4] = static_cast<uint8_t>((id << 6) | ((command >> 4) & 0x3FU));
+    d[5] = static_cast<uint8_t>(d[2] ^ d[3] ^ d[4]);
+    uint64_t code = 0;
+    for (int i = 0; i < 6; ++i) {
+      code = (code << 8) | revByte(d[i]);
+    }
+    out->protocol = IrProtocol::PANASONIC;
+    out->bits = 48;
+    out->code = code;
+    return true;
+  }
+  if (lower == "lg") {
+    const uint16_t cmd16 = static_cast<uint16_t>(cmd[0] | (cmd[1] << 8));
+    const uint8_t checksum = static_cast<uint8_t>((((cmd16 >> 12) & 0x0FU) +
+                                                   ((cmd16 >> 8) & 0x0FU) +
+                                                   ((cmd16 >> 4) & 0x0FU) + (cmd16 & 0x0FU)) &
+                                                  0x0FU);
+    out->protocol = IrProtocol::LG;
+    out->bits = 28;
+    out->code = (static_cast<uint64_t>(addr[0]) << 20) |
+                (static_cast<uint64_t>(cmd16) << 4) | checksum;
+    return true;
+  }
+  if (lower == "jvc") {
+    out->protocol = IrProtocol::JVC;
+    out->bits = 16;
+    out->code = (static_cast<uint64_t>(revByte(addr[0])) << 8) | revByte(cmd[0]);
+    return true;
+  }
+  if (lower == "denon") {
+    out->protocol = IrProtocol::DENON;
+    out->bits = 15;
+    out->code = (revBits(addr[0] & 0x1FU, 5) << 10) |
+                (static_cast<uint64_t>(revByte(cmd[0])) << 2);
+    return true;
+  }
+  if (lower == "sharp") {
+    out->protocol = IrProtocol::SHARP;
+    out->bits = 15;
+    out->code = (revBits(addr[0] & 0x1FU, 5) << 10) |
+                (static_cast<uint64_t>(revByte(cmd[0])) << 2) | 0x02ULL;
+    return true;
+  }
   return false;
 }
 
@@ -434,6 +519,41 @@ bool parseCommandObject(JsonObjectConst obj, IrCommand* out) {
   cmd.key = key;
   cmd.label = labelStr;
 
+  JsonArrayConst stepsArr = obj["steps"].as<JsonArrayConst>();
+  if (!stepsArr.isNull()) {
+    for (JsonObjectConst stepObj : stepsArr) {
+      if (cmd.macroSteps.size() >= MAX_MACRO_STEPS) {
+        break;
+      }
+      MacroStep step;
+      const char* devStr = stepObj["device"].as<const char*>();
+      if (devStr != nullptr && devStr[0] != '\0') {
+        step.device = devStr;
+      }
+      const char* stepKeyStr = stepObj["key"].as<const char*>();
+      if (stepKeyStr != nullptr && stepKeyStr[0] != '\0') {
+        step.key = parseKeySpec(stepKeyStr);
+      }
+      const char* stepLabelStr = stepObj["label"].as<const char*>();
+      if (stepLabelStr != nullptr && stepLabelStr[0] != '\0') {
+        step.label = stepLabelStr;
+      }
+      uint64_t delayVal = 0;
+      if (parseUint64Variant(stepObj["delay_ms"], &delayVal)) {
+        step.delayMs = static_cast<uint32_t>(delayVal > MAX_MACRO_DELAY_MS ? MAX_MACRO_DELAY_MS
+                                                                           : delayVal);
+      }
+      if (step.hasAction() || step.delayMs > 0) {
+        cmd.macroSteps.push_back(std::move(step));
+      }
+    }
+    if (cmd.macroSteps.empty()) {
+      return false;
+    }
+    *out = std::move(cmd);
+    return true;
+  }
+
   const char* protoStr = obj["protocol"].as<const char*>();
   if (protoStr != nullptr && protoStr[0] != '\0') {
     if (!parseProtocol(protoStr, &cmd.protocol)) {
@@ -506,21 +626,30 @@ bool parseJsonDocument(const JsonDocument& doc, bool isMainConfig, LoadedConfig*
     Device device;
     device.name = nameStr;
     const char* modeStr = devObj["mode"].as<const char*>();
+    const bool isMacroMode = modeStr != nullptr && toLowerCopy(modeStr) == "macro";
     if (modeStr != nullptr && toLowerCopy(modeStr) == "ble") {
       device.mode = DeviceMode::BLE_KEYBOARD;
     } else {
       device.mode = DeviceMode::IR;
     }
 
-    const uint16_t defaultAccent =
-        device.mode == DeviceMode::BLE_KEYBOARD ? Theme::ACCENT_BLE : Theme::ACCENT_TV;
+    uint16_t defaultAccent = Theme::ACCENT_TV;
+    if (device.mode == DeviceMode::BLE_KEYBOARD) {
+      defaultAccent = Theme::ACCENT_BLE;
+    } else if (isMacroMode) {
+      defaultAccent = Theme::ACCENT_SETTINGS;
+    }
     device.accentColor = parseAccentColor(devObj["accent"].as<const char*>(), defaultAccent);
 
     const char* subtitleStr = devObj["subtitle"].as<const char*>();
     if (subtitleStr != nullptr && subtitleStr[0] != '\0') {
       device.subtitle = subtitleStr;
+    } else if (device.mode == DeviceMode::BLE_KEYBOARD) {
+      device.subtitle = "BLE Keyboard";
+    } else if (isMacroMode) {
+      device.subtitle = "Macros";
     } else {
-      device.subtitle = device.mode == DeviceMode::BLE_KEYBOARD ? "BLE Keyboard" : "IR · JSON";
+      device.subtitle = "IR · JSON";
     }
 
     JsonArrayConst cmdArr = devObj["commands"].as<JsonArrayConst>();
@@ -1221,6 +1350,14 @@ const char* irProtocolName(IrProtocol protocol) {
       return "RC5";
     case IrProtocol::RC6:
       return "RC6";
+    case IrProtocol::PANASONIC:
+      return "PANASONIC";
+    case IrProtocol::JVC:
+      return "JVC";
+    case IrProtocol::DENON:
+      return "DENON";
+    case IrProtocol::SHARP:
+      return "SHARP";
     case IrProtocol::RAW:
       return "RAW";
   }

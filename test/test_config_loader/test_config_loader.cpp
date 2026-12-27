@@ -6,6 +6,7 @@
 #include "config.h"
 #include "config_loader.h"
 #include "devices.h"
+#include "macro_runner.h"
 
 namespace {
 
@@ -439,6 +440,141 @@ void test_startup_device_resolution() {
   TEST_ASSERT_EQUAL_UINT(0, s4.deviceIndex);
 }
 
+void test_wave4_protocols_json_and_flipper() {
+  static constexpr const char* kJson = R"json({
+    "include_defaults": false,
+    "devices": [
+      {
+        "name": "AVR",
+        "mode": "ir",
+        "commands": [
+          { "key": "1", "label": "PANA", "protocol": "PANASONIC", "code": "0x40040538BC81" },
+          { "key": "2", "label": "KASEI", "protocol": "Kaseikyo", "code": "0x4004053BC0FE" },
+          { "key": "3", "label": "JVC", "protocol": "JVC", "code": "0xC0E8" },
+          { "key": "4", "label": "DENON", "protocol": "DENON", "code": "0x1210" },
+          { "key": "5", "label": "SHARP", "protocol": "SHARP", "code": "0x41A2" }
+        ]
+      },
+      {
+        "name": "Activities",
+        "mode": "macro",
+        "commands": [
+          {
+            "key": "a",
+            "label": "Watch ATV",
+            "steps": [
+              { "device": "AVR", "label": "PANA", "delay_ms": 2000 },
+              { "delay_ms": 500 },
+              { "device": "AVR", "key": "3", "delay_ms": 999999 }
+            ]
+          },
+          { "key": "b", "label": "EmptyMacro", "steps": [] }
+        ]
+      }
+    ]
+  })json";
+
+  LoadedConfig cfg;
+  TEST_ASSERT_TRUE(parseConfigJsonText(kJson, &cfg));
+  TEST_ASSERT_EQUAL_UINT(2, cfg.devices.size());
+
+  const Device& avr = cfg.devices[0];
+  const IrCommand* pana = findCmdByLabel(avr, "PANA");
+  TEST_ASSERT_NOT_NULL(pana);
+  TEST_ASSERT_EQUAL(IrProtocol::PANASONIC, pana->protocol);
+  TEST_ASSERT_EQUAL_UINT16(48, pana->bits);
+  TEST_ASSERT_EQUAL_UINT64(0x40040538BC81ULL, pana->code);
+  TEST_ASSERT_EQUAL_STRING("PANASONIC", irProtocolName(IrProtocol::PANASONIC));
+
+  const IrCommand* kasei = findCmdByLabel(avr, "KASEI");
+  TEST_ASSERT_NOT_NULL(kasei);
+  TEST_ASSERT_EQUAL(IrProtocol::PANASONIC, kasei->protocol);
+
+  const IrCommand* jvc = findCmdByLabel(avr, "JVC");
+  TEST_ASSERT_NOT_NULL(jvc);
+  TEST_ASSERT_EQUAL(IrProtocol::JVC, jvc->protocol);
+  TEST_ASSERT_EQUAL_UINT16(16, jvc->bits);
+  TEST_ASSERT_EQUAL_STRING("JVC", irProtocolName(IrProtocol::JVC));
+
+  const IrCommand* denon = findCmdByLabel(avr, "DENON");
+  TEST_ASSERT_NOT_NULL(denon);
+  TEST_ASSERT_EQUAL(IrProtocol::DENON, denon->protocol);
+  TEST_ASSERT_EQUAL_UINT16(15, denon->bits);
+  TEST_ASSERT_EQUAL_STRING("DENON", irProtocolName(IrProtocol::DENON));
+
+  const IrCommand* sharp = findCmdByLabel(avr, "SHARP");
+  TEST_ASSERT_NOT_NULL(sharp);
+  TEST_ASSERT_EQUAL(IrProtocol::SHARP, sharp->protocol);
+  TEST_ASSERT_EQUAL_UINT16(15, sharp->bits);
+  TEST_ASSERT_EQUAL_STRING("SHARP", irProtocolName(IrProtocol::SHARP));
+
+  const Device& act = cfg.devices[1];
+  TEST_ASSERT_EQUAL(DeviceMode::IR, act.mode);
+  TEST_ASSERT_EQUAL_UINT16(Theme::ACCENT_SETTINGS, act.accentColor);
+  TEST_ASSERT_EQUAL_STRING("Macros", act.subtitle.c_str());
+  TEST_ASSERT_EQUAL_UINT(1, act.commands.size());
+  TEST_ASSERT_TRUE(act.commands[0].isMacro());
+  TEST_ASSERT_TRUE(act.commands[0].hasSignal());
+  TEST_ASSERT_EQUAL_UINT(3, act.commands[0].macroSteps.size());
+  TEST_ASSERT_EQUAL_UINT32(2000, act.commands[0].macroSteps[0].delayMs);
+  TEST_ASSERT_FALSE(act.commands[0].macroSteps[1].hasAction());
+  TEST_ASSERT_EQUAL_UINT32(500, act.commands[0].macroSteps[1].delayMs);
+  TEST_ASSERT_EQUAL_UINT32(MAX_MACRO_DELAY_MS, act.commands[0].macroSteps[2].delayMs);
+
+  static constexpr const char* kFlipperWave4 =
+      "Filetype: IR signals file\n"
+      "Version: 1\n"
+      "name: Pana\n"
+      "type: parsed\n"
+      "protocol: Kaseikyo\n"
+      "address: AC 02 20 00\n"
+      "command: D1 03 00 00\n"
+      "name: Lg\n"
+      "type: parsed\n"
+      "protocol: LG\n"
+      "address: 04 00 00 00\n"
+      "command: 08 00 00 00\n"
+      "name: Jvc\n"
+      "type: parsed\n"
+      "protocol: JVC\n"
+      "address: 03 00 00 00\n"
+      "command: 17 00 00 00\n"
+      "name: Denon\n"
+      "type: parsed\n"
+      "protocol: Denon\n"
+      "address: 04 00 00 00\n"
+      "command: 21 00 00 00\n"
+      "name: Sharp\n"
+      "type: parsed\n"
+      "protocol: Sharp\n"
+      "address: 01 00 00 00\n"
+      "command: 16 00 00 00\n"
+      "name: Sirc15\n"
+      "type: parsed\n"
+      "protocol: SIRC15\n"
+      "address: 90 00 00 00\n"
+      "command: 15 00 00 00\n"
+      "name: Sirc20\n"
+      "type: parsed\n"
+      "protocol: SIRC20\n"
+      "address: 3A 01 00 00\n"
+      "command: 15 00 00 00\n";
+
+  Device irDev;
+  TEST_ASSERT_TRUE(parseFlipperIrText(kFlipperWave4, "/remotes/wave4.ir", &irDev));
+  TEST_ASSERT_EQUAL_UINT(7, irDev.commands.size());
+  TEST_ASSERT_EQUAL_UINT64(0x40040538BC81ULL, findCmdByLabel(irDev, "Pana")->code);
+  TEST_ASSERT_EQUAL_UINT64(0x0400088ULL, findCmdByLabel(irDev, "Lg")->code);
+  TEST_ASSERT_EQUAL_UINT16(28, findCmdByLabel(irDev, "Lg")->bits);
+  TEST_ASSERT_EQUAL_UINT64(0xC0E8ULL, findCmdByLabel(irDev, "Jvc")->code);
+  TEST_ASSERT_EQUAL_UINT64(0x1210ULL, findCmdByLabel(irDev, "Denon")->code);
+  TEST_ASSERT_EQUAL_UINT64(0x41A2ULL, findCmdByLabel(irDev, "Sharp")->code);
+  TEST_ASSERT_EQUAL_UINT64(0x5409ULL, findCmdByLabel(irDev, "Sirc15")->code);
+  TEST_ASSERT_EQUAL_UINT16(15, findCmdByLabel(irDev, "Sirc15")->bits);
+  TEST_ASSERT_EQUAL_UINT64(0xA8B90ULL, findCmdByLabel(irDev, "Sirc20")->code);
+  TEST_ASSERT_EQUAL_UINT16(20, findCmdByLabel(irDev, "Sirc20")->bits);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -453,5 +589,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_flipper_ir_raw_and_errors);
   RUN_TEST(test_flipper_ir_key_override_reserves_before_auto);
   RUN_TEST(test_startup_device_resolution);
+  RUN_TEST(test_wave4_protocols_json_and_flipper);
   return UNITY_END();
 }

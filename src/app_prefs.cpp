@@ -15,6 +15,7 @@ AppPrefs loadAppPrefs() {
     out.offTimeoutSec = sanitizeOffTimeout(prefs.getUShort("off_s", OFF_TIMEOUT_DEFAULT_SEC));
     out.bleEnabled = prefs.getBool("ble_en", BLE_DEFAULT_ENABLED);
     out.wifiTimeoutSec = sanitizeWifiTimeout(prefs.getUShort("wifi_to", WIFI_TIMEOUT_DEFAULT_SEC));
+    out.irRxPin = sanitizeIrRxPin(prefs.getUChar("ir_rx", IR_RX_DEFAULT_PIN));
     prefs.end();
   }
   return out;
@@ -72,6 +73,18 @@ void saveWifiTimeoutSec(uint16_t seconds) {
   Preferences prefs;
   if (prefs.begin(APP_NVS_NAMESPACE, false)) {
     prefs.putUShort("wifi_to", sanitizeWifiTimeout(seconds));
+    prefs.end();
+  }
+}
+
+uint8_t sanitizeIrRxPin(uint8_t pin) {
+  return pin == GROVE_PIN_G2 ? GROVE_PIN_G2 : GROVE_PIN_G1;
+}
+
+void saveIrRxPin(uint8_t pin) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    prefs.putUChar("ir_rx", sanitizeIrRxPin(pin));
     prefs.end();
   }
 }

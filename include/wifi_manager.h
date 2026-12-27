@@ -32,6 +32,7 @@ struct WifiSnapshot {
 enum class ApiCommandTransport {
   IR,
   BLE_NAV,
+  MACRO,
 };
 
 struct RemoteSendRequest {

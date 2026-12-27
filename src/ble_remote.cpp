@@ -9,10 +9,18 @@
 
 namespace {
 
+struct HeldBleKey {
+  bool active = false;
+  bool isMedia = false;
+  uint8_t keyCode = 0;
+  const MediaKeyReport* mediaKey = nullptr;
+};
+
 BleKeyboard bleKeyboard(BLE_DEVICE_NAME, BLE_MANUFACTURER, 100);
 bool started = false;
 bool radioEnabled = true;
 bool advertisingAllowed = false;
+HeldBleKey heldKey;
 
 uint8_t clampBattery(int batteryPct) {
   if (batteryPct < 0) {
@@ -41,6 +49,88 @@ bool sendMediaWithLabel(const MediaKeyReport key, const char* label, char* label
   bleKeyboard.write(key);
   writeLabel(labelOut, labelLen, label);
   return true;
+}
+
+bool lookupBleNavKey(char key, bool* isMediaOut, uint8_t* keyCodeOut,
+                     const MediaKeyReport** mediaKeyOut, const char** labelOut) {
+  *isMediaOut = false;
+  *keyCodeOut = 0;
+  *mediaKeyOut = nullptr;
+  *labelOut = "";
+
+  switch (key) {
+    case ';':
+      *keyCodeOut = KEY_UP_ARROW;
+      *labelOut = "UP";
+      return true;
+    case '.':
+      *keyCodeOut = KEY_DOWN_ARROW;
+      *labelOut = "DOWN";
+      return true;
+    case ',':
+      *keyCodeOut = KEY_LEFT_ARROW;
+      *labelOut = "LEFT";
+      return true;
+    case '/':
+      *keyCodeOut = KEY_RIGHT_ARROW;
+      *labelOut = "RIGHT";
+      return true;
+    case '\n':
+      *keyCodeOut = KEY_RETURN;
+      *labelOut = "OK";
+      return true;
+    case ' ':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_PLAY_PAUSE;
+      *labelOut = "PLAY/PAUSE";
+      return true;
+    case '\b':
+      *keyCodeOut = KEY_ESC;
+      *labelOut = "MENU";
+      return true;
+    case 'h':
+    case 'H':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_WWW_HOME;
+      *labelOut = "HOME";
+      return true;
+    case ']':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_NEXT_TRACK;
+      *labelOut = "NEXT";
+      return true;
+    case '[':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_PREVIOUS_TRACK;
+      *labelOut = "PREV";
+      return true;
+    case 's':
+    case 'S':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_WWW_SEARCH;
+      *labelOut = "SEARCH";
+      return true;
+    case '=':
+    case '+':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_VOLUME_UP;
+      *labelOut = "VOL+";
+      return true;
+    case '-':
+    case '_':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_VOLUME_DOWN;
+      *labelOut = "VOL-";
+      return true;
+    case 'm':
+    case 'M':
+      *isMediaOut = true;
+      *mediaKeyOut = &KEY_MEDIA_MUTE;
+      *labelOut = "MUTE";
+      return true;
+    default:
+      return false;
+  }
 }
 
 }  // namespace
@@ -100,6 +190,7 @@ void bleSetAdvertising(bool allowed) {
 }
 
 void bleDisable() {
+  bleReleaseHeldKey();
   radioEnabled = false;
   advertisingAllowed = false;
   if (!started) {
@@ -128,6 +219,7 @@ void bleSetBatteryLevel(int batteryPct) {
 }
 
 void bleClearBonds() {
+  bleReleaseHeldKey();
   if (!started) {
     return;
   }
@@ -151,27 +243,68 @@ bool bleSendNavKey(char key, char* labelOut, size_t labelLen) {
     return false;
   }
 
-  switch (key) {
-    case ';':
-      return sendKeyWithLabel(KEY_UP_ARROW, "UP", labelOut, labelLen);
-    case '.':
-      return sendKeyWithLabel(KEY_DOWN_ARROW, "DOWN", labelOut, labelLen);
-    case ',':
-      return sendKeyWithLabel(KEY_LEFT_ARROW, "LEFT", labelOut, labelLen);
-    case '/':
-      return sendKeyWithLabel(KEY_RIGHT_ARROW, "RIGHT", labelOut, labelLen);
-    case '\n':
-      return sendKeyWithLabel(KEY_RETURN, "OK", labelOut, labelLen);
-    case ' ':
-      return sendMediaWithLabel(KEY_MEDIA_PLAY_PAUSE, "PLAY/PAUSE", labelOut, labelLen);
-    case '\b':
-      return sendKeyWithLabel(KEY_ESC, "MENU", labelOut, labelLen);
-    case 'h':
-    case 'H':
-      return sendMediaWithLabel(KEY_MEDIA_WWW_HOME, "HOME", labelOut, labelLen);
-    default:
-      return false;
+  bool isMedia = false;
+  uint8_t keyCode = 0;
+  const MediaKeyReport* mediaKey = nullptr;
+  const char* label = nullptr;
+  if (!lookupBleNavKey(key, &isMedia, &keyCode, &mediaKey, &label)) {
+    return false;
   }
+
+  if (isMedia) {
+    return sendMediaWithLabel(*mediaKey, label, labelOut, labelLen);
+  }
+  return sendKeyWithLabel(keyCode, label, labelOut, labelLen);
+}
+
+bool blePressNavKey(char key, char* labelOut, size_t labelLen) {
+  if (!bleIsConnected()) {
+    return false;
+  }
+
+  bool isMedia = false;
+  uint8_t keyCode = 0;
+  const MediaKeyReport* mediaKey = nullptr;
+  const char* label = nullptr;
+  if (!lookupBleNavKey(key, &isMedia, &keyCode, &mediaKey, &label)) {
+    return false;
+  }
+
+  bleReleaseHeldKey();
+  if (isMedia) {
+    bleKeyboard.press(*mediaKey);
+    heldKey.active = true;
+    heldKey.isMedia = true;
+    heldKey.keyCode = 0;
+    heldKey.mediaKey = mediaKey;
+  } else {
+    bleKeyboard.press(keyCode);
+    heldKey.active = true;
+    heldKey.isMedia = false;
+    heldKey.keyCode = keyCode;
+    heldKey.mediaKey = nullptr;
+  }
+  writeLabel(labelOut, labelLen, label);
+  return true;
+}
+
+void bleReleaseHeldKey() {
+  if (!heldKey.active) {
+    return;
+  }
+  // BleKeyboard::releaseAll() does not send _mediaKeyReport, so release explicitly.
+  if (bleIsConnected()) {
+    if (heldKey.isMedia && heldKey.mediaKey != nullptr) {
+      bleKeyboard.release(*heldKey.mediaKey);
+    } else if (!heldKey.isMedia && heldKey.keyCode != 0) {
+      bleKeyboard.release(heldKey.keyCode);
+    }
+  }
+  heldKey = HeldBleKey{};
+}
+
+bool bleHasHeldKey() {
+  return heldKey.active;
 }
 
 bool bleSendTypeKey(char key, bool fnHeld, char* labelOut, size_t labelLen) {

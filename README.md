@@ -6,8 +6,10 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack C
 
 - Flicker-free `240x135` `M5Canvas` sprite UI with pill status bar and live battery level.
 - Horizontal card launcher inspired by `M5Cardputer-UserDemo` (`,` / `/` move, `Enter` open, `` ` `` returns).
-- **Hybrid BLE Remote (`BLE + LG IR`)**: Pairs over Bluetooth LE (`NimBLE`) as `cpa-remote` for Apple TV navigation, media controls, and full QWERTY typing (`Tab` toggles `NAV` / `TYPE`), while sending LG TV IR (`=`, `-`, `m`, `p`) for volume, mute, and power.
-- Multi-protocol IR dispatch (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `RAW`) on built-in IR LED (**GPIO 44**, 38 kHz), with hold-to-repeat (`=`/`-`, `; . , /`).
+- **Hybrid BLE Remote (`BLE + LG IR`)**: Pairs over Bluetooth LE (`NimBLE`) as `cpa-remote` for Apple TV navigation, media controls (with long-press `press()`/`release()`), and full QWERTY typing (`Tab` toggles `NAV` / `TYPE`), while sending LG TV IR (`=`, `-`, `m`, `p`) for volume, mute, and power (falling back to BLE media volume/mute when no hybrid IR command is mapped).
+- Multi-protocol IR dispatch (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `PANASONIC`/`KASEIKYO`, `JVC`, `DENON`, `SHARP`, `RAW`) on built-in IR LED (**GPIO 44**, 38 kHz), with hold-to-repeat (`=`/`-`, `; . , /`).
+- **Multi-Device Macros**: Bind a single key to a non-blocking timed sequence (`steps[]` with `device`, `key`/`label`, `delay_ms`) across IR and BLE devices; press `` ` `` to abort mid-sequence.
+- **IR Signal Capture & Learning**: Capture unknown remotes via an optional 38 kHz receiver (e.g., M5Stack IR Unit) on Grove Port.A (`G1`/`G2`) in **Settings → IR Learn**, test-transmit captured buttons, and save directly to `/remotes/<name>.ir` with auto-reload.
 - Toggleable speaker click/error tones in **Settings**, display brightness / auto-dim / screen-off timeouts, BLE radio toggle (advertising pauses off BLE cards), Wi-Fi idle auto-off timeout, and automatic resume of the last opened device (or JSON `default_device`) on boot.
 - Pre-configured **Apple TV** (IR NEC Pair ID `0xC5`), **BLE Remote** (`BLE + LG IR`), and **LG TV** (IR NEC) profiles as built-in defaults.
 - **User-Editable Config**: Loads `/cpa-remote.json` and Flipper-IRDB `/remotes/*.ir` files (with optional `key:` overrides) from **microSD** or **LittleFS** fallback.
@@ -36,16 +38,19 @@ Modular universal **IR + BLE HID keyboard remote** firmware for the [**M5Stack C
 | `Enter` | OK | BLE |
 | `Space` | PLAY/PAUSE | BLE |
 | `Del` | MENU (`Esc`) | BLE |
-| `h` | HOME | BLE |
-| `=` | VOL+ | LG TV IR (`0x20DF40BF`) |
-| `-` | VOL- | LG TV IR (`0x20DFC03F`) |
-| `m` | MUTE | LG TV IR (`0x20DF906F`) |
+| `h` | HOME (hold for Control Center) | BLE |
+| `[` | PREV TRACK | BLE |
+| `]` | NEXT TRACK | BLE |
+| `s` | SEARCH | BLE |
+| `=` | VOL+ | LG TV IR (`0x20DF40BF`) or BLE fallback |
+| `-` | VOL- | LG TV IR (`0x20DFC03F`) or BLE fallback |
+| `m` | MUTE | LG TV IR (`0x20DF906F`) or BLE fallback |
 | `p` | POWER | LG TV IR (`0x20DF10EF`) |
 | `Tab` | Toggle `NAV` / `TYPE` mode | — |
 | `Opt + Del` | Clear BLE bonds (re-pair) | — |
 | `` ` `` | Back to Devices | — |
 
-In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text directly into Apple TV search and login fields (`Fn + ; . , /` for arrows, `Fn + Del` for `Esc`). Volume, mute, and power keys emit LG TV IR only in `NAV` mode (and work even before BLE connects).
+Holding `Enter`, `h`, `Del`, `Space`, `[`, `]`, `s`, or BLE `m` sends separate HID `press()` / `release()` events (`BLE Hold: <label>` after `500 ms`) so Apple TV long-press actions (Control Center, context menus) work natively. In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text directly into Apple TV search and login fields (`Fn + ; . , /` for arrows, `Fn + Del` for `Esc`). Hybrid IR volume, mute, and power keys apply in `NAV` mode (and work even before BLE connects).
 
 ## :tv: Apple TV (IR) Keybindings
 
@@ -73,7 +78,7 @@ In **`BLE · TYPE`** mode, the Cardputer-Adv keyboard sends full QWERTY text dir
 
 ## :signal_strength: Wi-Fi Manager
 
-Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, configure **Wi-Fi Timeout** (`Off`, `3m`, `5m`, `10m`, `15m`), enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, toggle **BLE Radio** (`ON (Auto)` / `OFF`; advertising stops when leaving a BLE remote card), adjust **Brightness** (`10%`–`100%`), **Auto-Dim** (`Off`, `15s`, `30s`, `1m`, `2m`), **Screen Off** (`Off`, `30s`, `1m`, `2m`, `5m`), or toggle **Sound** feedback **ON/OFF** (use `;` / `.` to navigate and `,` / `/` or `Enter` to adjust; press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery. When display sleep is active, the first keypress wakes the screen cleanly without firing a command; pressing a key while dimmed wakes and passes through.
+Scroll all the way right in the launcher (past **LG TV**) and open **Settings** to toggle Wi-Fi **ON/OFF**, configure **Wi-Fi Timeout** (`Off`, `3m`, `5m`, `10m`, `15m`), enter credentials via **Manual Wi-Fi**, launch the AP setup portal, view Wi-Fi status, forget saved credentials, toggle **BLE Radio** (`ON (Auto)` / `OFF`; advertising stops when leaving a BLE remote card), adjust **Brightness** (`10%`–`100%`), **Auto-Dim** (`Off`, `15s`, `30s`, `1m`, `2m`), **Screen Off** (`Off`, `30s`, `1m`, `2m`, `5m`), toggle **Sound** feedback **ON/OFF**, launch **IR Learn** (Grove Port.A RX), select **IR RX Pin** (`G1` / `G2`), or run **Reload Config** (use `;` / `.` to navigate and `,` / `/` or `Enter` to adjust; press `w` directly from the launcher to jump to the Wi-Fi status screen). When no network credentials are saved, the radio stays idle (`WIFI_OFF`) at boot to conserve battery. When display sleep is active, the first keypress wakes the screen cleanly without firing a command; pressing a key while dimmed wakes and passes through.
 
 ### Manual Wi-Fi Entry (`Settings → Manual Wi-Fi`)
 
@@ -162,12 +167,15 @@ See [examples/cpa-remote.json](examples/cpa-remote.json) for a full example:
 - `ble_name`: optional Bluetooth keyboard name (default `"cpa-remote"`).
 - `default_device`: optional device name to open automatically on boot when no last-opened device is saved.
 - `include_defaults`: merge built-in devices (`true` by default when `devices` is omitted/empty, `false` when `devices` is provided).
-- `devices[]`: `name`, `subtitle`, `mode` (`"ir"` or `"ble"`), `accent` (Catppuccin Mocha name like `"blue"`, `"teal"`, `"mauve"`, `"peach"`), `hybrid_ir` (target IR device name or inline command array), and `commands[]`.
-- `commands[]`: `key` (single char or `"enter"`, `"space"`, `"del"`), `label`, `protocol` (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `RAW`), `code` (hex string or integer) + `bits`, or `freq` + `raw` timing array.
+- `devices[]`: `name`, `subtitle`, `mode` (`"ir"`, `"ble"`, or `"macro"`), `accent` (Catppuccin Mocha name like `"blue"`, `"teal"`, `"mauve"`, `"peach"`), `hybrid_ir` (target IR device name or inline command array), and `commands[]`.
+- `commands[]`: `key` (single char or `"enter"`, `"space"`, `"del"`), `label`, `protocol` (`NEC`, `SAMSUNG`, `SONY`, `LG`, `RC5`, `RC6`, `PANASONIC`/`KASEIKYO`, `JVC`, `DENON`, `SHARP`, `RAW`), `code` (hex string or integer) + `bits`, `freq` + `raw` timing array, or `steps[]` for macros.
+- **Macro `steps[]`**: each object accepts `device` (target device name, defaults to current card), `key` or `label`, and `delay_ms` (wait after step, up to `30000 ms`; standalone delay steps omit `key`/`label`). Sequences execute non-blockingly and can be aborted with `` ` ``.
 
 ### Flipper `.ir` Files (`/remotes/*.ir`)
 
-Drop Flipper-IRDB `.ir` files into `/remotes/` on the SD card (or `data/remotes/` for LittleFS). Supported protocols: `NEC`, `NECext`, `Samsung32`, `SIRC`, `SIRC15`, `SIRC20`, `RC5`, `RC5X`, `RC6`, and `raw`.
+Drop Flipper-IRDB `.ir` files into `/remotes/` on the SD card (or `data/remotes/` for LittleFS). Supported protocols: `NEC`, `NECext`, `Samsung32`, `SIRC`, `SIRC15`, `SIRC20`, `LG`, `RC5`, `RC5X`, `RC6`, `Kaseikyo`/`Panasonic`, `JVC`, `Denon`, `Sharp`, and `raw`.
+
+You can also capture signals directly via **Settings → IR Learn** using an external 38 kHz receiver connected to Grove Port.A (`G1` white wire by default, or `G2` yellow wire via **IR RX Pin** / `Tab`). Captured signals decode to Flipper `.ir` parsed entries (with automatic `RAW` fallback), support `Tab` test-transmit before saving, and save to `/remotes/<name>.ir` with automatic config reload.
 
 Add an optional `key:` line to any command to bind a specific Cardputer key (omitted keys auto-assign by command name like `Power` → `p`, `Vol_up` → `=`, `Vol_dn` → `-`, `Mute` → `m`). See [examples/remotes/lg_tv.ir](examples/remotes/lg_tv.ir).
 

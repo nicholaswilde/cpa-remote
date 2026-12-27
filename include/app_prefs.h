@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include "config.h"
 #include "power_policy.h"
 
 struct AppPrefs {
@@ -14,6 +15,7 @@ struct AppPrefs {
   uint16_t offTimeoutSec = OFF_TIMEOUT_DEFAULT_SEC;
   bool bleEnabled = BLE_DEFAULT_ENABLED;
   uint16_t wifiTimeoutSec = WIFI_TIMEOUT_DEFAULT_SEC;
+  uint8_t irRxPin = IR_RX_DEFAULT_PIN;
 };
 
 AppPrefs loadAppPrefs();
@@ -24,3 +26,5 @@ void saveDimTimeoutSec(uint16_t seconds);
 void saveOffTimeoutSec(uint16_t seconds);
 void saveBleEnabled(bool enabled);
 void saveWifiTimeoutSec(uint16_t seconds);
+uint8_t sanitizeIrRxPin(uint8_t pin);
+void saveIrRxPin(uint8_t pin);

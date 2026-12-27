@@ -37,6 +37,23 @@
         { "key": "m", "label": "MUTE", "protocol": "NEC", "code": "0x20DF906F", "bits": 32 },
         { "key": "i", "label": "INPUT", "protocol": "NEC", "code": "0x20DFD02F", "bits": 32 }
       ]
+    },
+    {
+      "name": "Activities",
+      "subtitle": "Macros",
+      "mode": "macro",
+      "accent": "peach",
+      "commands": [
+        {
+          "key": "1",
+          "label": "Watch ATV",
+          "steps": [
+            { "device": "LG TV", "label": "POWER", "delay_ms": 2000 },
+            { "device": "LG TV", "label": "INPUT", "delay_ms": 400 },
+            { "device": "Apple TV", "key": "enter" }
+          ]
+        }
+      ]
     }
   ]
 }

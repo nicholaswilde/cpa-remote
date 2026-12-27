@@ -12,7 +12,20 @@ enum class IrProtocol {
   LG,
   RC5,
   RC6,
+  PANASONIC,
+  JVC,
+  DENON,
+  SHARP,
   RAW,
+};
+
+struct MacroStep {
+  std::string device;
+  char key = 0;
+  std::string label;
+  uint32_t delayMs = 0;
+
+  bool hasAction() const { return key != 0 || !label.empty(); }
 };
 
 struct IrCommand {
@@ -23,8 +36,13 @@ struct IrCommand {
   uint16_t bits = 32;
   uint16_t rawFreqHz = 38000;
   std::vector<uint16_t> rawData;
+  std::vector<MacroStep> macroSteps;
 
+  bool isMacro() const { return !macroSteps.empty(); }
   bool hasSignal() const {
+    if (!macroSteps.empty()) {
+      return true;
+    }
     return protocol == IrProtocol::RAW ? !rawData.empty() : code != 0;
   }
 };

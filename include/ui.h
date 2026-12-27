@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "app_prefs.h"
+#include "config.h"
 #include "ir_types.h"
 #include "wifi_manager.h"
 
@@ -21,6 +22,8 @@ enum class SettingsItem : size_t {
   AUTO_DIM,
   SCREEN_OFF,
   SOUND,
+  IR_LEARN,
+  IR_RX_PIN,
   RELOAD_CONFIG,
   COUNT,
 };
@@ -44,6 +47,27 @@ struct WifiManualView {
   bool maskPassword = false;
 };
 
+enum class IrLearnStep {
+  ENTER_REMOTE_NAME,
+  WAIT_SIGNAL,
+  NAME_BUTTON,
+  SAVED,
+  SAVE_FAILED,
+};
+
+struct IrLearnView {
+  IrLearnStep step = IrLearnStep::ENTER_REMOTE_NAME;
+  uint8_t rxPin = IR_RX_DEFAULT_PIN;
+  std::string remoteName;
+  std::string inputBuffer;
+  std::string savedPath;
+  std::string storageName;
+  std::string errorText;
+  std::string lastSummary;
+  size_t capturedCount = 0;
+  bool cursorVisible = true;
+};
+
 void uiInit();
 void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int batteryPct,
                     const char* sourceLabel = "", WifiState wifiState = WifiState::IDLE);
@@ -56,3 +80,4 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected,
                     const char* configReloadLabel = "");
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);
+void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct);

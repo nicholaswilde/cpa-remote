@@ -94,6 +94,43 @@ def convert_parsed(
         return ("RC5", (s2 << 12) | ((addr[0] & 0x1F) << 6) | (cmd[0] & 0x3F), 13)
     if lower == "rc6":
         return ("RC6", ((addr[0] & 0xFF) << 8) | cmd[0], 20)
+    if lower in {"kaseikyo", "panasonic"}:
+        address = addr[0] | (addr[1] << 8) | (addr[2] << 16) | (addr[3] << 24)
+        command = cmd[0] | (cmd[1] << 8)
+        kid = (address >> 24) & 0x03
+        vendor_id = (address >> 8) & 0xFFFF
+        genre1 = (address >> 4) & 0x0F
+        genre2 = address & 0x0F
+        d = [0] * 6
+        d[0] = vendor_id & 0xFF
+        d[1] = (vendor_id >> 8) & 0xFF
+        vp = d[0] ^ d[1]
+        vp = (vp & 0x0F) ^ (vp >> 4)
+        d[2] = (vp & 0x0F) | (genre1 << 4)
+        d[3] = (genre2 & 0x0F) | ((command & 0x0F) << 4)
+        d[4] = (kid << 6) | ((command >> 4) & 0x3F)
+        d[5] = d[2] ^ d[3] ^ d[4]
+        code = 0
+        for byte_val in d:
+            code = (code << 8) | rev_byte(byte_val)
+        return ("PANASONIC", code, 48)
+    if lower == "lg":
+        cmd16 = cmd[0] | (cmd[1] << 8)
+        checksum = (
+            ((cmd16 >> 12) & 0xF)
+            + ((cmd16 >> 8) & 0xF)
+            + ((cmd16 >> 4) & 0xF)
+            + (cmd16 & 0xF)
+        ) & 0xF
+        return ("LG", (addr[0] << 20) | (cmd16 << 4) | checksum, 28)
+    if lower == "jvc":
+        return ("JVC", (rev_byte(addr[0]) << 8) | rev_byte(cmd[0]), 16)
+    if lower == "denon":
+        code = (rev_bits(addr[0] & 0x1F, 5) << 10) | (rev_byte(cmd[0]) << 2)
+        return ("DENON", code, 15)
+    if lower == "sharp":
+        code = (rev_bits(addr[0] & 0x1F, 5) << 10) | (rev_byte(cmd[0]) << 2) | 0x02
+        return ("SHARP", code, 15)
     return None
 
 
@@ -260,7 +297,14 @@ def parse_ir_file(
                 )
             else:
                 proto, code, bits = converted
-                code_str = f"0x{code:08X}" if bits == 32 else f"0x{code:X}"
+                if bits == 48:
+                    code_str = f"0x{code:012X}"
+                elif bits == 32:
+                    code_str = f"0x{code:08X}"
+                elif bits == 16:
+                    code_str = f"0x{code:04X}"
+                else:
+                    code_str = f"0x{code:X}"
                 parsed_entries.append(
                     {
                         "_key": explicit_key,

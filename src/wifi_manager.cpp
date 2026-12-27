@@ -901,7 +901,13 @@ struct WifiManager::Impl {
     doc["device"] = req.deviceName;
     doc["label"] = req.label;
     doc["key"] = formatApiKeyName(req.key);
-    doc["transport"] = req.transport == ApiCommandTransport::IR ? "ir" : "ble";
+    const char* transportName = "ir";
+    if (req.transport == ApiCommandTransport::BLE_NAV) {
+      transportName = "ble";
+    } else if (req.transport == ApiCommandTransport::MACRO) {
+      transportName = "macro";
+    }
+    doc["transport"] = transportName;
     sendJsonDoc(200, doc);
   }
 

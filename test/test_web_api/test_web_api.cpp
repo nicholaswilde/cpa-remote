@@ -320,6 +320,109 @@ void test_remote_send_queue_fifo_and_bounds() {
   TEST_ASSERT_EQUAL_UINT32(0, queue.size());
 }
 
+void test_wave4_ble_fallback_and_macros() {
+  std::vector<Device> devices = buildTestDevices();
+
+  // Pure BLE device without hybrid IR falls back to BLE VOL+/VOL-/MUTE
+  Device pureBle;
+  pureBle.name = "Pure BLE";
+  pureBle.mode = DeviceMode::BLE_KEYBOARD;
+  devices.push_back(pureBle);
+
+  // Macro device
+  Device macroDev;
+  macroDev.name = "Activities";
+  macroDev.mode = DeviceMode::IR;
+  IrCommand macroCmd;
+  macroCmd.key = '1';
+  macroCmd.label = "Watch ATV";
+  MacroStep s1;
+  s1.device = "LG TV";
+  s1.label = "POWER";
+  s1.delayMs = 1500;
+  macroCmd.macroSteps.push_back(s1);
+  macroDev.commands.push_back(macroCmd);
+  devices.push_back(macroDev);
+
+  RemoteSendRequest req;
+  std::string err;
+
+  // Extra BLE media & search keys
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, true, true, "BLE Remote", "]", "", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+  TEST_ASSERT_EQUAL_STRING("NEXT", req.label.c_str());
+
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, true, true, "BLE Remote", "", "Prev Track", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+  TEST_ASSERT_EQUAL_CHAR('[', req.key);
+
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, true, true, "BLE Remote", "S", "", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+  TEST_ASSERT_EQUAL_CHAR('s', req.key);
+
+  // Hybrid BLE Remote prioritizes IR for VOL+/VOL-/MUTE even when BLE is off
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, false, false, "BLE Remote", "m", "", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::IR, req.transport);
+
+  // Pure BLE device routes VOL+/VOL-/MUTE over BLE
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, true, true, "Pure BLE", "=", "", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+  TEST_ASSERT_EQUAL_CHAR('=', req.key);
+
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, true, true, "Pure BLE", "", "voldown", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::BLE_NAV, req.transport);
+  TEST_ASSERT_EQUAL_CHAR('-', req.key);
+
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::BLE_DISCONNECTED,
+      resolveRemoteApiCommand(devices, true, false, "Pure BLE", "m", "", &req, &err));
+
+  // Macro resolution + nested macro guard
+  TEST_ASSERT_EQUAL(
+      ApiSendResolveStatus::OK,
+      resolveRemoteApiCommand(devices, false, false, "Activities", "1", "", &req, &err));
+  TEST_ASSERT_EQUAL(ApiCommandTransport::MACRO, req.transport);
+  TEST_ASSERT_EQUAL_UINT(1, req.irCommand.macroSteps.size());
+
+  TEST_ASSERT_EQUAL(ApiSendResolveStatus::BAD_REQUEST,
+                    resolveRemoteApiCommand(devices, false, false, "Activities", "1", "", &req,
+                                            &err, false));
+
+  JsonDocument doc;
+  populateDevicesJson(doc, devices, ConfigSource::BUILTIN, true, true);
+  bool sawMacroTransport = false;
+  bool sawPureBleVol = false;
+  for (JsonObject dev : doc["devices"].as<JsonArray>()) {
+    const std::string name = dev["name"].as<const char*>();
+    if (name == "Activities") {
+      JsonObject cmd = dev["commands"][0];
+      sawMacroTransport = std::string(cmd["transport"].as<const char*>()) == "macro" &&
+                          cmd["steps"].as<int>() == 1 && cmd["has_signal"].as<bool>();
+    } else if (name == "Pure BLE") {
+      for (JsonObject cmd : dev["commands"].as<JsonArray>()) {
+        if (std::string(cmd["label"].as<const char*>()) == "VOL+" &&
+            std::string(cmd["transport"].as<const char*>()) == "ble") {
+          sawPureBleVol = true;
+        }
+      }
+    }
+  }
+  TEST_ASSERT_TRUE(sawMacroTransport);
+  TEST_ASSERT_TRUE(sawPureBleVol);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -333,5 +436,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_resolve_remote_api_command_ir);
   RUN_TEST(test_resolve_remote_api_command_ble_and_hybrid);
   RUN_TEST(test_remote_send_queue_fifo_and_bounds);
+  RUN_TEST(test_wave4_ble_fallback_and_macros);
   return UNITY_END();
 }

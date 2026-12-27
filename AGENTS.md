@@ -24,8 +24,11 @@ cpa-remote/
 │   ├── ble_remote.h            # Isolated BLE HID Keyboard API (no BleKeyboard.h leak)
 │   ├── config.h                # Pins (IR GPIO 44, SD SPI), display constants, theme
 │   ├── config_loader.h         # Runtime JSON + Flipper .ir config loader API
-│   ├── ir_types.h              # IrProtocol, IrCommand, DeviceMode, Device types
+│   ├── ir_learn_utils.h        # Pure C++17 Flipper .ir encoder, raw fallback & path sanitizer
+│   ├── ir_learner.h            # Isolated Grove Port.A IRrecv capture API
+│   ├── ir_types.h              # IrProtocol, MacroStep, IrCommand, DeviceMode, Device types
 │   ├── devices.h               # Built-in default device builder declarations
+│   ├── macro_runner.h          # Pure C++17 non-blocking multi-device macro scheduler
 │   ├── power_policy.h          # Pure C++17 display/radio power presets, timers & label formatters
 │   ├── ui.h                    # UI declarations and SettingsItem enum
 │   ├── web_api_utils.h         # Pure C++17 config validation, REST JSON & send queue
@@ -35,14 +38,17 @@ cpa-remote/
 │   ├── ir_to_json.py           # Converts Flipper .ir files into cpa-remote JSON config
 │   └── merge_firmware.py       # Injects FW_VERSION + runs esptool merge_bin
 ├── src/
-│   ├── app_prefs.cpp           # NVS-backed sound toggle and last-device persistence
+│   ├── app_prefs.cpp           # NVS-backed sound toggle, display/radio prefs, IR RX pin & last device
 │   ├── ble_remote.cpp          # NimBLE HID Keyboard implementation (isolated headers)
 │   ├── config_loader.cpp       # SD/LittleFS JSON + Flipper .ir parser & defaults
-│   ├── main.cpp                # Setup, loop, state machine, keyboard, IR & BLE dispatch
+│   ├── ir_learner.cpp          # IRrecv capture implementation (isolated headers)
+│   ├── main.cpp                # Setup, loop, state machine, keyboard, IR, macro & BLE dispatch
 │   ├── ui.cpp                  # 240x135 M5Canvas sprite renderer
 │   └── wifi_manager.cpp        # Captive portal, STA dashboard, OTA /update, Improv serial
 ├── test/
 │   ├── test_config_loader/     # PlatformIO native Unity tests for config_loader
+│   ├── test_ir_learn/          # PlatformIO native Unity tests for ir_learn_utils
+│   ├── test_macro_runner/      # PlatformIO native Unity tests for macro_runner
 │   ├── test_power_policy/      # PlatformIO native Unity tests for power_policy
 │   └── test_web_api/           # PlatformIO native Unity tests for web_api_utils
 ├── tests/
@@ -55,9 +61,9 @@ cpa-remote/
 ## Hardware & Libraries
 
 - **Board**: `m5stack-stamps3` (ESP32-S3), `espressif32@6.9.0`, Arduino framework.
-- **IR Emitter**: GPIO `44` (38 kHz) via `crankyoldgit/IRremoteESP8266` (`IRsend.h`).
-- **Config Storage**: microSD SPI (`SCK=40, MISO=39, MOSI=14, CS=12`) → LittleFS (`formatOnFail=false`) → built-in defaults; parses `/cpa-remote.json` (`bblanchon/ArduinoJson@^7.3.0`) and Flipper `/remotes/*.ir` (no C++ exceptions `-fno-exceptions`).
-- **BLE HID Keyboard**: `h2zero/NimBLE-Arduino@^1.4.2` + `t-vk/ESP32 BLE Keyboard@^0.3.2` (`-D USE_NIMBLE`); isolate `<BleKeyboard.h>` / `<NimBLEDevice.h>` inside `src/ble_remote.cpp` only to avoid `KEY_*` collisions with `M5Cardputer`. Manage radio lifecycle via `advertiseOnDisconnect(false)`, peer `disconnect()`, and `stopAdvertising()` (never `NimBLEDevice::deinit()` since `BleKeyboard::end()` is a no-op holding raw pointers).
+- **IR Emitter & Learner**: Built-in IR LED GPIO `44` (38 kHz) via `crankyoldgit/IRremoteESP8266` (`IRsend.h`); optional Grove Port.A (`G1`/`G2`) RX capture isolated inside `src/ir_learner.cpp` (`IRrecv.h`/`IRutils.h`) decoding `NEC`, `SAMSUNG`, `SONY`/`SIRC15`/`SIRC20`, `LG`, `RC5`/`RC5X`, `RC6`, `PANASONIC`/`KASEIKYO`, `JVC`, `DENON`, `SHARP`, with `RAW` fallback saved as `/remotes/<name>.ir`.
+- **Config Storage**: microSD SPI (`SCK=40, MISO=39, MOSI=14, CS=12`) → LittleFS (`formatOnFail=false`) → built-in defaults; parses `/cpa-remote.json` (`bblanchon/ArduinoJson@^7.3.0`) incl. macro `steps[]` and Flipper `/remotes/*.ir` (no C++ exceptions `-fno-exceptions`).
+- **BLE HID Keyboard**: `h2zero/NimBLE-Arduino@^1.4.2` + `t-vk/ESP32 BLE Keyboard@^0.3.2` (`-D USE_NIMBLE`); isolate `<BleKeyboard.h>` / `<NimBLEDevice.h>` inside `src/ble_remote.cpp` only to avoid `KEY_*` collisions with `M5Cardputer`. Supports `press()`/`release()` long-press (release media keys explicitly since `BleKeyboard::releaseAll()` skips `_mediaKeyReport`), media/search keys (`[`, `]`, `s`), and BLE `Vol±`/`Mute` fallback. Manage radio lifecycle via `advertiseOnDisconnect(false)`, peer `disconnect()`, and `stopAdvertising()` (never `NimBLEDevice::deinit()` since `BleKeyboard::end()` is a no-op holding raw pointers).
 - **Wi-Fi Manager**: Custom NVS-backed (`Preferences`), AP-on-demand (`cpa-remote-XXXX`, DNS captive portal on `192.168.4.1`), STA dashboard (`http://cpa-remote.local` via `ESPmDNS`), Catppuccin Mocha config manager (`/config` CRUD + hot-reload), REST API (`GET /api/devices`, `POST /api/send` queued onto main loop), web OTA (`/update` via `Update`), and Improv Wi-Fi serial provisioning (`jnthas/Improv WiFi Library@^0.0.4`, `CF_ESP32_S3`). Isolate `<WiFi.h>`, `<WebServer.h>`, `<DNSServer.h>`, `<ESPmDNS.h>`, `<Preferences.h>`, `<Update.h>`, and `<ImprovWiFiLibrary.h>` inside `src/wifi_manager.cpp` only; derive AP MAC suffix via `esp_efuse_mac_get_default`. Idle auto-off timeout pauses during active OTA/config uploads and manual connect attempts; web requests and on-device Wi-Fi screens refresh activity.
 - **Display**: `240x135`, rotation `0` (`M5GFX@0.3.x` applies `offset_rotation = 1`), single 16-bit `M5Canvas` sprite pushed with `pushSprite(0, 0)`. Supports NVS-persisted brightness presets, idle auto-dim, and `sleep()`/`wakeup()` screen-off (re-applies active brightness after `wakeup()`).
 - **Keyboard**: Cardputer-Adv TCA8418 I2C expander (auto-selected by `M5Cardputer@1.1.1` when `M5.getBoard() == board_M5CardputerADV`).

@@ -45,6 +45,12 @@ def test_parse_flipper_bytes() -> None:
         ("RC5X", [0x01, 0, 0, 0], [0x05, 0, 0, 0], ("RC5", 0x0045, 13)),
         ("RC5X", [0x01, 0, 0, 0], [0x45, 0, 0, 0], ("RC5", 0x1045, 13)),
         ("RC6", [0x04, 0, 0, 0], [0x0C, 0, 0, 0], ("RC6", 0x040C, 20)),
+        ("Kaseikyo", [0xAC, 0x02, 0x20, 0x00], [0xD1, 0x03, 0, 0], ("PANASONIC", 0x40040538BC81, 48)),
+        ("Panasonic", [0xAC, 0x02, 0x20, 0x00], [0x3D, 0, 0, 0], ("PANASONIC", 0x4004053BC0FE, 48)),
+        ("LG", [0x04, 0, 0, 0], [0x08, 0, 0, 0], ("LG", 0x0400088, 28)),
+        ("JVC", [0x03, 0, 0, 0], [0x17, 0, 0, 0], ("JVC", 0xC0E8, 16)),
+        ("Denon", [0x04, 0, 0, 0], [0x21, 0, 0, 0], ("DENON", 0x1210, 15)),
+        ("Sharp", [0x01, 0, 0, 0], [0x16, 0, 0, 0], ("SHARP", 0x41A2, 15)),
         ("Unknown", [0, 0, 0, 0], [0, 0, 0, 0], None),
     ],
 )
@@ -191,3 +197,57 @@ def test_cli_main_directory_and_failure(
     bad_file.write_text("not an ir file\n", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["ir_to_json.py", str(bad_file)])
     assert ir_to_json.main() == 1
+
+
+def test_parse_ir_file_hex_formatting_wave4(tmp_path: Path) -> None:
+    ir_file = tmp_path / "wave4_protos.ir"
+    ir_file.write_text(
+        "\n".join(
+            [
+                "Filetype: IR signals file",
+                "Version: 1",
+                "name: PanaPwr",
+                "type: parsed",
+                "protocol: Kaseikyo",
+                "address: AC 02 20 00",
+                "command: D1 03 00 00",
+                "name: JvcPwr",
+                "type: parsed",
+                "protocol: JVC",
+                "address: 03 00 00 00",
+                "command: 17 00 00 00",
+                "name: LgPwr",
+                "type: parsed",
+                "protocol: LG",
+                "address: 04 00 00 00",
+                "command: 08 00 00 00",
+                "name: DenonPwr",
+                "type: parsed",
+                "protocol: Denon",
+                "address: 04 00 00 00",
+                "command: 21 00 00 00",
+                "name: SharpPwr",
+                "type: parsed",
+                "protocol: Sharp",
+                "address: 01 00 00 00",
+                "command: 16 00 00 00",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    device = ir_to_json.parse_ir_file(ir_file, "green", 32)
+    assert device is not None
+    by_label = {cmd["label"]: cmd for cmd in device["commands"]}
+    assert by_label["PanaPwr"]["protocol"] == "PANASONIC"
+    assert by_label["PanaPwr"]["code"] == "0x40040538BC81"
+    assert by_label["PanaPwr"]["bits"] == 48
+    assert by_label["JvcPwr"]["protocol"] == "JVC"
+    assert by_label["JvcPwr"]["code"] == "0xC0E8"
+    assert by_label["JvcPwr"]["bits"] == 16
+    assert by_label["LgPwr"]["protocol"] == "LG"
+    assert by_label["LgPwr"]["code"] == "0x400088"
+    assert by_label["LgPwr"]["bits"] == 28
+    assert by_label["DenonPwr"]["protocol"] == "DENON"
+    assert by_label["DenonPwr"]["bits"] == 15
+    assert by_label["SharpPwr"]["protocol"] == "SHARP"
+    assert by_label["SharpPwr"]["bits"] == 15

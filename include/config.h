@@ -16,6 +16,11 @@ constexpr int8_t SD_SPI_MISO_PIN = 39;
 constexpr int8_t SD_SPI_MOSI_PIN = 14;
 constexpr int8_t SD_SPI_CS_PIN = 12;
 
+// Grove Port.A pins (M5Stack Cardputer-Adv HY2.0-4P: G1=White, G2=Yellow)
+constexpr uint8_t GROVE_PIN_G1 = 1;
+constexpr uint8_t GROVE_PIN_G2 = 2;
+constexpr uint8_t IR_RX_DEFAULT_PIN = GROVE_PIN_G1;
+
 // Config paths (microSD or LittleFS)
 constexpr const char* CONFIG_JSON_PATH = "/cpa-remote.json";
 constexpr const char* REMOTES_DIR_PATH = "/remotes";
@@ -34,9 +39,10 @@ constexpr int BATTERY_LOW_THRESHOLD = 20;
 // App preferences (NVS)
 constexpr const char* APP_NVS_NAMESPACE = "cpa_prefs";
 
-// Key hold-to-repeat timing
+// Key hold-to-repeat timing & BLE long-press threshold
 constexpr uint32_t KEY_REPEAT_DELAY_MS = 400;
 constexpr uint32_t KEY_REPEAT_INTERVAL_MS = 120;
+constexpr uint32_t BLE_LONG_PRESS_MS = 500;
 
 // Speaker tactile feedback
 constexpr uint8_t AUDIO_VOLUME = 64;

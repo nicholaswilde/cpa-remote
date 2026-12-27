@@ -9,9 +9,13 @@
 #include "ble_remote.h"
 #include "config.h"
 #include "config_loader.h"
+#include "ir_learn_utils.h"
+#include "ir_learner.h"
 #include "ir_types.h"
+#include "macro_runner.h"
 #include "power_policy.h"
 #include "ui.h"
+#include "web_api_utils.h"
 #include "wifi_manager.h"
 
 namespace {
@@ -22,6 +26,7 @@ enum class ScreenState {
   SETTINGS,
   WIFI,
   WIFI_MANUAL,
+  IR_LEARN,
 };
 
 constexpr size_t COMMANDS_PER_PAGE = 8;
@@ -51,6 +56,22 @@ struct KeyRepeatState {
   }
 };
 
+struct BleHoldState {
+  bool active = false;
+  char key = 0;
+  uint32_t pressedAtMs = 0;
+  bool longPressShown = false;
+  char label[24] = {};
+
+  void reset() {
+    active = false;
+    key = 0;
+    pressedAtMs = 0;
+    longPressShown = false;
+    label[0] = '\0';
+  }
+};
+
 IRsend irsend(IR_LED_PIN);
 WifiManager wifiManager;
 LoadedConfig appConfig;
@@ -58,6 +79,9 @@ ScreenState currentScreen = ScreenState::LAUNCHER;
 ScreenState wifiReturnScreen = ScreenState::LAUNCHER;
 WifiState lastWifiState = WifiState::IDLE;
 WifiManualView wifiManual;
+IrLearnView irLearnView;
+CapturedIrSignal pendingCapture;
+std::vector<CapturedIrSignal> learnedSignals;
 std::string manualSavedSsid;
 std::string manualSavedPass;
 std::string manualTypedPass;
@@ -78,6 +102,37 @@ uint32_t reloadFeedbackUntilMs = 0;
 bool pendingUiRefresh = false;
 bool screenDirty = false;
 KeyRepeatState keyRepeat;
+BleHoldState bleHold;
+MacroRunner macroRunner;
+
+void releaseBleHold() {
+  if (bleHold.active) {
+    bleReleaseHeldKey();
+    bleHold.reset();
+  }
+}
+
+bool isBleHoldableKey(char key) {
+  return key == '\n' || key == 'h' || key == 'H' || key == '\b' || key == ' ' || key == '[' ||
+         key == ']' || key == 's' || key == 'S' || key == 'm' || key == 'M';
+}
+
+bool isKeyStillPressed(const Keyboard_Class::KeysState& status, char key) {
+  if (key == '\n') {
+    return status.enter;
+  }
+  if (key == '\b') {
+    return status.del;
+  }
+  const char lowerKey = static_cast<char>(tolower(static_cast<unsigned char>(key)));
+  for (char c : status.word) {
+    if (c == key || (isalpha(static_cast<unsigned char>(key)) &&
+                     tolower(static_cast<unsigned char>(c)) == lowerKey)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 void appendSettingsCard(LoadedConfig& cfg) {
   Device settingsCard;
@@ -161,6 +216,8 @@ void renderCurrentScreen() {
   const WifiState wifiState = wifiManager.getState();
   if (currentScreen == ScreenState::WIFI_MANUAL) {
     uiDrawWifiManual(wifiManual, wifiState, batteryPct);
+  } else if (currentScreen == ScreenState::IR_LEARN) {
+    uiDrawIrLearn(irLearnView, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::WIFI) {
     uiDrawWifiScreen(wifiManager.getSnapshot(), batteryPct);
   } else if (currentScreen == ScreenState::SETTINGS) {
@@ -213,6 +270,18 @@ bool transmitCommand(const IrCommand& cmd, bool useNecRepeat = false,
         break;
       case IrProtocol::RC6:
         irsend.sendRC6(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::PANASONIC:
+        irsend.sendPanasonic64(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::JVC:
+        irsend.sendJVC(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::DENON:
+        irsend.sendDenon(cmd.code, cmd.bits);
+        break;
+      case IrProtocol::SHARP:
+        irsend.sendSharpRaw(cmd.code, cmd.bits);
         break;
       case IrProtocol::RAW:
         irsend.sendRaw(cmd.rawData.data(), static_cast<uint16_t>(cmd.rawData.size()),
@@ -288,8 +357,24 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
     }
 
     char label[24] = {};
-    const bool sent = bleTypeMode ? bleSendTypeKey(key, fnHeld, label, sizeof(label))
-                                  : bleSendNavKey(key, label, sizeof(label));
+    bool sent = false;
+    if (!bleTypeMode && !isRepeat && isBleHoldableKey(key)) {
+      sent = blePressNavKey(key, label, sizeof(label));
+      if (sent) {
+        bleHold.active = true;
+        bleHold.key = key;
+        bleHold.pressedAtMs = millis();
+        bleHold.longPressShown = false;
+        snprintf(bleHold.label, sizeof(bleHold.label), "%s", label);
+        setStatus("BLE: ", label);
+        playClickTone();
+        renderCurrentScreen();
+      }
+      return sent;
+    }
+
+    sent = bleTypeMode ? bleSendTypeKey(key, fnHeld, label, sizeof(label))
+                       : bleSendNavKey(key, label, sizeof(label));
     if (sent) {
       setStatus(bleTypeMode ? "Key: " : "BLE: ", label);
       playClickTone();
@@ -304,6 +389,13 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
   if (cmd == nullptr) {
     return false;
   }
+  if (cmd->isMacro()) {
+    macroRunner.start(cmd->label, device.name, cmd->macroSteps, millis());
+    setStatus("Macro: ", cmd->label.c_str());
+    playClickTone();
+    renderCurrentScreen();
+    return false;
+  }
   const bool sent = transmitCommand(*cmd, useNecRepeat, "Sent: ");
   if (!isRepeat || !sent) {
     renderCurrentScreen();
@@ -313,6 +405,8 @@ bool dispatchRemoteKey(char key, bool fnHeld, bool isRepeat, bool useNecRepeat) 
 
 void openSelectedRemote(bool persistToNvs) {
   keyRepeat.reset();
+  releaseBleHold();
+  macroRunner.abort();
   currentScreen = ScreenState::REMOTE;
   remotePage = 0;
   if (persistToNvs) {
@@ -349,12 +443,15 @@ bool reloadAppConfig() {
   }
 
   keyRepeat.reset();
+  releaseBleHold();
+  macroRunner.abort();
   appConfig = loadDeviceConfig();
   appendSettingsCard(appConfig);
   wifiManager.setConfigSource(configSourceLabel(appConfig.source));
 
   const size_t settingsIdx = appConfig.devices.size() - 1;
   if (currentScreen == ScreenState::SETTINGS || currentScreen == ScreenState::WIFI_MANUAL ||
+      currentScreen == ScreenState::IR_LEARN ||
       (currentScreen == ScreenState::WIFI && wifiReturnScreen == ScreenState::SETTINGS) ||
       prevWasSettings) {
     selectedDevice = settingsIdx;
@@ -395,8 +492,81 @@ bool reloadAppConfig() {
   return true;
 }
 
-void executeApiSendRequest(const RemoteSendRequest& req) {
+void executeMacroStep(const MacroStep& step, size_t stepNum, size_t totalSteps) {
+  const std::string targetDevice = step.device.empty() ? macroRunner.ownerDevice() : step.device;
+  std::string keySpec;
+  if (step.key != 0) {
+    keySpec = formatApiKeyName(step.key);
+  }
+  RemoteSendRequest req;
+  std::string err;
+  const ApiSendResolveStatus status = resolveRemoteApiCommand(
+      appConfig.devices, appPrefs.bleEnabled, bleIsConnected(), targetDevice, keySpec, step.label,
+      &req, &err, false);
+
+  char prefix[20];
+  snprintf(prefix, sizeof(prefix), "M %u/%u: ", static_cast<unsigned>(stepNum),
+           static_cast<unsigned>(totalSteps));
+
+  if (status != ApiSendResolveStatus::OK) {
+    snprintf(statusText, sizeof(statusText), "%s%.22s", prefix,
+             err.empty() ? "Err" : err.c_str());
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+
   if (req.transport == ApiCommandTransport::IR) {
+    transmitCommand(req.irCommand, false, prefix);
+  } else if (req.transport == ApiCommandTransport::BLE_NAV) {
+    char label[24] = {};
+    if (bleSendNavKey(req.key, label, sizeof(label))) {
+      setStatus(prefix, label);
+      playClickTone();
+    } else {
+      snprintf(statusText, sizeof(statusText), "%sBLE Fail", prefix);
+      playErrorTone();
+    }
+  }
+  renderCurrentScreen();
+}
+
+void saveLearnedRemote() {
+  irLearnEnd();
+  std::string targetPath;
+  if (!buildLearnedRemotePath(irLearnView.remoteName, &targetPath)) {
+    irLearnView.errorText = "Invalid remote name";
+    irLearnView.step = IrLearnStep::SAVE_FAILED;
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+  const std::string content = serializeFlipperIrFile(learnedSignals);
+  ConfigStorageTarget storage = ConfigStorageTarget::NONE;
+  std::string err;
+  if (!writeConfigFile(targetPath, content, &storage, &err)) {
+    irLearnView.errorText = err.empty() ? "Write failed" : err;
+    irLearnView.step = IrLearnStep::SAVE_FAILED;
+    playErrorTone();
+    renderCurrentScreen();
+    return;
+  }
+
+  irLearnView.savedPath = targetPath;
+  irLearnView.storageName = configStorageName(storage);
+  irLearnView.capturedCount = learnedSignals.size();
+  reloadAppConfig();
+  irLearnView.step = IrLearnStep::SAVED;
+  playClickTone();
+  renderCurrentScreen();
+}
+
+void executeApiSendRequest(const RemoteSendRequest& req) {
+  if (req.transport == ApiCommandTransport::MACRO) {
+    macroRunner.start(req.label, req.deviceName, req.irCommand.macroSteps, millis());
+    setStatus("API Macro: ", req.label.c_str());
+    playClickTone();
+  } else if (req.transport == ApiCommandTransport::IR) {
     transmitCommand(req.irCommand, false, "API: ");
   } else if (appPrefs.bleEnabled && bleIsConnected()) {
     char label[24] = {};
@@ -512,6 +682,103 @@ void handleKey(char key, bool fnHeld) {
     return;
   }
 
+  if (currentScreen == ScreenState::IR_LEARN) {
+    if (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME) {
+      if (key == '`' || key == 0x1B) {
+        irLearnEnd();
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+      } else if (key == '\b') {
+        if (!irLearnView.inputBuffer.empty()) {
+          irLearnView.inputBuffer.pop_back();
+          irLearnView.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key == '\n') {
+        std::string targetPath;
+        if (buildLearnedRemotePath(irLearnView.inputBuffer, &targetPath)) {
+          irLearnView.remoteName = irLearnView.inputBuffer;
+          irLearnView.inputBuffer.clear();
+          irLearnView.capturedCount = 0;
+          learnedSignals.clear();
+          irLearnBegin(irLearnView.rxPin);
+          irLearnView.step = IrLearnStep::WAIT_SIGNAL;
+          playClickTone();
+          renderCurrentScreen();
+        } else {
+          playErrorTone();
+        }
+      } else if (key >= 0x20 && key <= 0x7E &&
+                 irLearnView.inputBuffer.size() < IR_LEARN_MAX_REMOTE_NAME) {
+        irLearnView.inputBuffer.push_back(key);
+        irLearnView.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (irLearnView.step == IrLearnStep::WAIT_SIGNAL) {
+      if (key == '`' || key == 0x1B) {
+        irLearnEnd();
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+      } else if (key == 'p' || key == 'P') {
+        irLearnView.rxPin =
+            irLearnView.rxPin == GROVE_PIN_G1 ? GROVE_PIN_G2 : GROVE_PIN_G1;
+        appPrefs.irRxPin = irLearnView.rxPin;
+        saveIrRxPin(appPrefs.irRxPin);
+        irLearnBegin(irLearnView.rxPin);
+        playClickTone();
+        renderCurrentScreen();
+      } else if ((key == 's' || key == 'S') && !learnedSignals.empty()) {
+        saveLearnedRemote();
+      }
+    } else if (irLearnView.step == IrLearnStep::NAME_BUTTON) {
+      if (key == '`' || key == 0x1B) {
+        irLearnBegin(irLearnView.rxPin);
+        irLearnView.step = IrLearnStep::WAIT_SIGNAL;
+        renderCurrentScreen();
+      } else if (key == '\b') {
+        if (!irLearnView.inputBuffer.empty()) {
+          irLearnView.inputBuffer.pop_back();
+          irLearnView.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+        }
+      } else if (key == '\n') {
+        if (!irLearnView.inputBuffer.empty()) {
+          pendingCapture.name = irLearnView.inputBuffer;
+          pendingCapture.key = 0;
+          learnedSignals.push_back(pendingCapture);
+          irLearnView.capturedCount = learnedSignals.size();
+          irLearnView.inputBuffer.clear();
+          irLearnBegin(irLearnView.rxPin);
+          irLearnView.step = IrLearnStep::WAIT_SIGNAL;
+          playClickTone();
+          renderCurrentScreen();
+        }
+      } else if (key >= 0x20 && key <= 0x7E &&
+                 irLearnView.inputBuffer.size() < IR_LEARN_MAX_BUTTON_NAME) {
+        irLearnView.inputBuffer.push_back(key);
+        irLearnView.cursorVisible = true;
+        lastCursorBlinkMs = millis();
+        renderCurrentScreen();
+      }
+    } else if (irLearnView.step == IrLearnStep::SAVED) {
+      if (key == '\n' || key == '`' || key == 0x1B) {
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+      }
+    } else if (irLearnView.step == IrLearnStep::SAVE_FAILED) {
+      if (key == '\n') {
+        saveLearnedRemote();
+      } else if (key == '`' || key == 0x1B) {
+        currentScreen = ScreenState::SETTINGS;
+        renderCurrentScreen();
+      }
+    }
+    return;
+  }
+
   if (currentScreen == ScreenState::SETTINGS) {
     if (key == '`' || key == 0x1B) {
       currentScreen = ScreenState::LAUNCHER;
@@ -615,6 +882,21 @@ void handleKey(char key, bool fnHeld) {
           }
           handled = true;
           break;
+        case SettingsItem::IR_LEARN:
+          if (isConfirm) {
+            irLearnView = IrLearnView{};
+            irLearnView.rxPin = appPrefs.irRxPin;
+            learnedSignals.clear();
+            lastCursorBlinkMs = millis();
+            currentScreen = ScreenState::IR_LEARN;
+            handled = true;
+          }
+          break;
+        case SettingsItem::IR_RX_PIN:
+          appPrefs.irRxPin = appPrefs.irRxPin == GROVE_PIN_G1 ? GROVE_PIN_G2 : GROVE_PIN_G1;
+          saveIrRxPin(appPrefs.irRxPin);
+          handled = true;
+          break;
         case SettingsItem::RELOAD_CONFIG:
           if (isConfirm) {
             reloadAppConfig();
@@ -668,8 +950,20 @@ void handleKey(char key, bool fnHeld) {
   }
 
   // Remote screen
+  if (macroRunner.isActive()) {
+    if (key == '`' || key == 0x1B) {
+      const std::string abortedLabel = macroRunner.label();
+      macroRunner.abort();
+      snprintf(statusText, sizeof(statusText), "Aborted: %.28s", abortedLabel.c_str());
+      playErrorTone();
+      renderCurrentScreen();
+    }
+    return;
+  }
+
   if (key == '`' || key == 0x1B) {
     keyRepeat.reset();
+    releaseBleHold();
     if (appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD) {
       bleSetAdvertising(false);
     }
@@ -753,9 +1047,40 @@ void loop() {
     }
   }
   RemoteSendRequest apiReq;
-  if (now - lastApiSendMs >= API_SEND_MIN_GAP_MS && wifiManager.popQueuedCommand(&apiReq)) {
+  if (now - lastApiSendMs >= API_SEND_MIN_GAP_MS && !macroRunner.isActive() &&
+      wifiManager.popQueuedCommand(&apiReq)) {
     lastApiSendMs = now;
     executeApiSendRequest(apiReq);
+  }
+  if (macroRunner.isActive()) {
+    lastActivityMs = now;
+    MacroStep step;
+    size_t stepNum = 0;
+    size_t totalSteps = 0;
+    const std::string runningLabel = macroRunner.label();
+    const MacroTickResult tick = macroRunner.tick(now, &step, &stepNum, &totalSteps);
+    if (tick == MacroTickResult::RUN_STEP) {
+      executeMacroStep(step, stepNum, totalSteps);
+    } else if (tick == MacroTickResult::COMPLETED) {
+      setStatus("Done: ", runningLabel.c_str());
+      renderCurrentScreen();
+    }
+  }
+  if (currentScreen == ScreenState::IR_LEARN && irLearnView.step == IrLearnStep::WAIT_SIGNAL) {
+    if (irLearnPoll(&pendingCapture)) {
+      irLearnEnd();
+      lastActivityMs = now;
+      playClickTone();
+      irLearnView.lastSummary = pendingCapture.summary;
+      char defaultName[16];
+      snprintf(defaultName, sizeof(defaultName), "Btn%u",
+               static_cast<unsigned>(learnedSignals.size() + 1));
+      irLearnView.inputBuffer = defaultName;
+      irLearnView.cursorVisible = true;
+      lastCursorBlinkMs = now;
+      irLearnView.step = IrLearnStep::NAME_BUTTON;
+      renderCurrentScreen();
+    }
   }
   if (currentWifiState != lastWifiState) {
     lastWifiState = currentWifiState;
@@ -771,12 +1096,20 @@ void loop() {
     renderCurrentScreen();
   }
 
-  if (displayPowerState != DisplayPowerState::OFF && currentScreen == ScreenState::WIFI_MANUAL &&
-      (wifiManual.step == WifiManualStep::WAIT_SSID ||
-       wifiManual.step == WifiManualStep::WAIT_PASSWORD) &&
+  if (displayPowerState != DisplayPowerState::OFF &&
+      ((currentScreen == ScreenState::WIFI_MANUAL &&
+        (wifiManual.step == WifiManualStep::WAIT_SSID ||
+         wifiManual.step == WifiManualStep::WAIT_PASSWORD)) ||
+       (currentScreen == ScreenState::IR_LEARN &&
+        (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME ||
+         irLearnView.step == IrLearnStep::NAME_BUTTON))) &&
       now - lastCursorBlinkMs >= CURSOR_BLINK_INTERVAL_MS) {
     lastCursorBlinkMs = now;
-    wifiManual.cursorVisible = !wifiManual.cursorVisible;
+    if (currentScreen == ScreenState::WIFI_MANUAL) {
+      wifiManual.cursorVisible = !wifiManual.cursorVisible;
+    } else {
+      irLearnView.cursorVisible = !irLearnView.cursorVisible;
+    }
     renderCurrentScreen();
   }
 
@@ -806,6 +1139,7 @@ void loop() {
         snprintf(statusText, sizeof(statusText), "BLE Connected");
       } else {
         keyRepeat.reset();
+        releaseBleHold();
         setPairPrompt();
       }
       renderCurrentScreen();
@@ -816,8 +1150,10 @@ void loop() {
     lastActivityMs = now;
     if (!M5Cardputer.Keyboard.isPressed()) {
       keyRepeat.reset();
+      releaseBleHold();
     } else {
       keyRepeat.reset();
+      releaseBleHold();
       if (currentScreen == ScreenState::WIFI || currentScreen == ScreenState::WIFI_MANUAL) {
         wifiManager.touchActivity();
       }
@@ -850,6 +1186,40 @@ void loop() {
         }
       }
 
+      if (currentScreen == ScreenState::IR_LEARN) {
+        if (status.tab) {
+          if (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME) {
+            irLearnView.rxPin =
+                irLearnView.rxPin == GROVE_PIN_G1 ? GROVE_PIN_G2 : GROVE_PIN_G1;
+            appPrefs.irRxPin = irLearnView.rxPin;
+            saveIrRxPin(appPrefs.irRxPin);
+            renderCurrentScreen();
+            delay(wifiManager.isActiveServer() ? 2 : 10);
+            return;
+          }
+          if (irLearnView.step == IrLearnStep::NAME_BUTTON) {
+            IrCommand testCmd;
+            if (capturedSignalToIrCommand(pendingCapture, &testCmd)) {
+              transmitCommand(testCmd, false, "Test: ");
+            } else {
+              playErrorTone();
+            }
+            delay(wifiManager.isActiveServer() ? 2 : 10);
+            return;
+          }
+        }
+        if (status.fn && status.del &&
+            (irLearnView.step == IrLearnStep::ENTER_REMOTE_NAME ||
+             irLearnView.step == IrLearnStep::NAME_BUTTON)) {
+          irLearnView.inputBuffer.clear();
+          irLearnView.cursorVisible = true;
+          lastCursorBlinkMs = millis();
+          renderCurrentScreen();
+          delay(wifiManager.isActiveServer() ? 2 : 10);
+          return;
+        }
+      }
+
       if (currentScreen == ScreenState::REMOTE && !appConfig.devices.empty()) {
         const Device& activeDevice = appConfig.devices[selectedDevice];
         if (activeDevice.mode == DeviceMode::BLE_KEYBOARD) {
@@ -861,6 +1231,7 @@ void loop() {
               delay(10);
               return;
             }
+            releaseBleHold();
             bleTypeMode = !bleTypeMode;
             if (bleIsConnected()) {
               snprintf(statusText, sizeof(statusText), "%s",
@@ -880,6 +1251,7 @@ void loop() {
               delay(10);
               return;
             }
+            releaseBleHold();
             bleClearBonds();
             lastBleConnected = false;
             snprintf(statusText, sizeof(statusText), "Bonds cleared");
@@ -911,19 +1283,32 @@ void loop() {
     }
   }
 
+  if (bleHold.active) {
+    if (currentScreen != ScreenState::REMOTE || appConfig.devices.empty() || !bleIsConnected() ||
+        !M5Cardputer.Keyboard.isPressed()) {
+      releaseBleHold();
+    } else {
+      const auto status = M5Cardputer.Keyboard.keysState();
+      if (!isKeyStillPressed(status, bleHold.key)) {
+        releaseBleHold();
+      } else {
+        lastActivityMs = now;
+        if (!bleHold.longPressShown && now - bleHold.pressedAtMs >= BLE_LONG_PRESS_MS) {
+          bleHold.longPressShown = true;
+          setStatus("BLE Hold: ", bleHold.label);
+          renderCurrentScreen();
+        }
+      }
+    }
+  }
+
   if (keyRepeat.active) {
     if (currentScreen != ScreenState::REMOTE || appConfig.devices.empty() ||
         !M5Cardputer.Keyboard.isPressed()) {
       keyRepeat.reset();
     } else {
       const auto status = M5Cardputer.Keyboard.keysState();
-      bool stillHeld = false;
-      for (char c : status.word) {
-        if (c == keyRepeat.key) {
-          stillHeld = true;
-          break;
-        }
-      }
+      const bool stillHeld = isKeyStillPressed(status, keyRepeat.key);
       const bool isBleType =
           appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD && bleTypeMode;
       if (!stillHeld || (isBleType && status.fn != keyRepeat.fnHeld)) {

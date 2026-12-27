@@ -313,7 +313,7 @@ void uiDrawBleRemote(const Device& device, bool connected, bool typeMode, const 
     canvas.setFont(&fonts::Font0);
     canvas.setTextDatum(bottom_center);
     canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
-    canvas.drawString("Tab:Type =/-:Vol m:Mute `:Back", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+    canvas.drawString("Tab:Type [/]:Trk s:Srch =/-:Vol m:Mute", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
   } else {
     constexpr int16_t boxX = 8;
     constexpr int16_t boxY = 56;
@@ -512,6 +512,8 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       (configReloadLabel != nullptr && configReloadLabel[0] != '\0') ? configReloadLabel : "Run >";
   const uint16_t reloadColor = isReloaded ? Theme::BATTERY_OK : Theme::ACCENT_SETTINGS;
 
+  const char* irRxVal = prefs.irRxPin == GROVE_PIN_G2 ? "G2" : "G1";
+
   struct SettingsRow {
     const char* label;
     const char* value;
@@ -530,6 +532,8 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       {"Screen Off", offBuf, offColor},
       {"Sound", prefs.soundEnabled ? "ON" : "OFF",
        prefs.soundEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT},
+      {"IR Learn", "Start >", Theme::ACCENT_TV},
+      {"IR RX Pin", irRxVal, Theme::ACCENT_TV},
       {"Reload Config", reloadVal, reloadColor},
   };
   static_assert(sizeof(rows) / sizeof(rows[0]) == SETTINGS_ITEM_COUNT,
@@ -755,6 +759,172 @@ void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batte
   canvas.setTextDatum(bottom_center);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
   canvas.drawString(footer, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+
+  canvas.pushSprite(0, 0);
+}
+
+void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct) {
+  canvas.fillScreen(Theme::BG);
+  drawStatusBar("IR Learn", batteryPct, wifiState);
+
+  uint16_t borderColor = Theme::ACCENT_TV;
+  switch (view.step) {
+    case IrLearnStep::WAIT_SIGNAL:
+      borderColor = Theme::WIFI_CONNECTING;
+      break;
+    case IrLearnStep::SAVED:
+      borderColor = Theme::BATTERY_OK;
+      break;
+    case IrLearnStep::SAVE_FAILED:
+      borderColor = Theme::BATTERY_LOW;
+      break;
+    case IrLearnStep::ENTER_REMOTE_NAME:
+    case IrLearnStep::NAME_BUTTON:
+      break;
+  }
+
+  constexpr int16_t boxX = 8;
+  constexpr int16_t boxY = 26;
+  constexpr int16_t boxW = SCREEN_WIDTH - 16;
+  constexpr int16_t boxH = 92;
+  canvas.fillRoundRect(boxX, boxY, boxW, boxH, 6, Theme::MANTLE);
+  canvas.drawRoundRect(boxX, boxY, boxW, boxH, 6, borderColor);
+
+  auto drawInputField = [&](int16_t inputY) {
+    constexpr int16_t inX = boxX + 6;
+    constexpr int16_t inW = boxW - 12;
+    constexpr int16_t inH = 20;
+    canvas.fillRoundRect(inX, inputY, inW, inH, 4, Theme::SURFACE);
+    canvas.drawRoundRect(inX, inputY, inW, inH, 4, Theme::ACCENT_TV);
+
+    constexpr size_t maxVis = 28;
+    const size_t len = view.inputBuffer.size();
+    const size_t start = len > maxVis ? (len - maxVis) : 0;
+    const size_t visLen = len - start;
+
+    char fieldBuf[40];
+    size_t pos = 0;
+    fieldBuf[pos++] = '>';
+    fieldBuf[pos++] = ' ';
+    for (size_t i = 0; i < visLen && pos < sizeof(fieldBuf) - 2; ++i) {
+      fieldBuf[pos++] = view.inputBuffer[start + i];
+    }
+    fieldBuf[pos++] = view.cursorVisible ? '_' : ' ';
+    fieldBuf[pos] = '\0';
+
+    canvas.setFont(&fonts::Font0);
+    canvas.setTextDatum(middle_left);
+    canvas.setTextColor(Theme::TEXT, Theme::SURFACE);
+    canvas.drawString(fieldBuf, inX + 6, inputY + (inH / 2));
+  };
+
+  const char* pinLabel = view.rxPin == GROVE_PIN_G2 ? "G2" : "G1";
+  char lineBuf[44];
+  char footerBuf[44];
+  snprintf(footerBuf, sizeof(footerBuf), "`:Back");
+
+  switch (view.step) {
+    case IrLearnStep::ENTER_REMOTE_NAME:
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextDatum(middle_left);
+      canvas.setTextColor(Theme::ACCENT_TV, Theme::MANTLE);
+      canvas.drawString("Remote Name:", boxX + 8, boxY + 15);
+
+      drawInputField(boxY + 29);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextDatum(middle_left);
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "Grove RX: %s (Tab: pin)", pinLabel);
+      canvas.drawString(lineBuf, boxX + 8, boxY + 62);
+      canvas.drawString("Saves to /remotes/<name>.ir", boxX + 8, boxY + 76);
+      snprintf(footerBuf, sizeof(footerBuf), "Ent:Start | Tab:Pin | `:Back");
+      break;
+
+    case IrLearnStep::WAIT_SIGNAL:
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextDatum(middle_center);
+      canvas.setTextColor(Theme::WIFI_CONNECTING, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "Listening on %s...", pinLabel);
+      canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 24);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextColor(Theme::TEXT, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "Buttons captured: %u",
+               static_cast<unsigned>(view.capturedCount));
+      canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 48);
+
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Point remote & press key", SCREEN_WIDTH / 2, boxY + 68);
+      if (view.capturedCount > 0) {
+        snprintf(footerBuf, sizeof(footerBuf), "s:Save(%u) | p:Pin | `:Cancel",
+                 static_cast<unsigned>(view.capturedCount));
+      } else {
+        snprintf(footerBuf, sizeof(footerBuf), "p:Pin | `:Cancel");
+      }
+      break;
+
+    case IrLearnStep::NAME_BUTTON:
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextDatum(middle_left);
+      canvas.setTextColor(Theme::BATTERY_OK, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "%.32s", view.lastSummary.c_str());
+      canvas.drawString(lineBuf, boxX + 8, boxY + 12);
+
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextColor(Theme::ACCENT_TV, Theme::MANTLE);
+      canvas.drawString("Button Name:", boxX + 8, boxY + 27);
+
+      drawInputField(boxY + 41);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Tab: Test TX | Fn+Del: Clear", boxX + 8, boxY + 74);
+      snprintf(footerBuf, sizeof(footerBuf), "Ent:Add | Tab:Test | `:Skip");
+      break;
+
+    case IrLearnStep::SAVED:
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextDatum(middle_center);
+      canvas.setTextColor(Theme::BATTERY_OK, Theme::MANTLE);
+      canvas.drawString("Saved!", SCREEN_WIDTH / 2, boxY + 20);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextColor(Theme::TEXT, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "%.32s", view.savedPath.c_str());
+      canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 42);
+
+      canvas.setTextColor(Theme::ACCENT_TV, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "%u buttons (%s)",
+               static_cast<unsigned>(view.capturedCount), view.storageName.c_str());
+      canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 57);
+
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Config reloaded", SCREEN_WIDTH / 2, boxY + 73);
+      snprintf(footerBuf, sizeof(footerBuf), "Ent / `:Back to Settings");
+      break;
+
+    case IrLearnStep::SAVE_FAILED:
+      canvas.setFont(&fonts::Font2);
+      canvas.setTextDatum(middle_center);
+      canvas.setTextColor(Theme::BATTERY_LOW, Theme::MANTLE);
+      canvas.drawString("Save Failed", SCREEN_WIDTH / 2, boxY + 26);
+
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextColor(Theme::TEXT, Theme::MANTLE);
+      snprintf(lineBuf, sizeof(lineBuf), "%.32s", view.errorText.c_str());
+      canvas.drawString(lineBuf, SCREEN_WIDTH / 2, boxY + 52);
+
+      canvas.setTextColor(Theme::SUBTEXT, Theme::MANTLE);
+      canvas.drawString("Check SD card / storage", SCREEN_WIDTH / 2, boxY + 70);
+      snprintf(footerBuf, sizeof(footerBuf), "Ent:Retry | `:Back");
+      break;
+  }
+
+  canvas.setFont(&fonts::Font0);
+  canvas.setTextDatum(bottom_center);
+  canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
+  canvas.drawString(footerBuf, SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
 
   canvas.pushSprite(0, 0);
 }
