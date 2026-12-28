@@ -18,6 +18,7 @@
 #include "key_edge_tracker.h"
 #include "lan_http.h"
 #include "macro_runner.h"
+#include "menu_order_utils.h"
 #include "power_policy.h"
 #include "screenshot_utils.h"
 #include "ui.h"
@@ -36,6 +37,7 @@ enum class ScreenState {
   WIFI_MANUAL,
   IR_LEARN,
   HA_SETUP,
+  MENU_ORDER,
   ABOUT,
 };
 
@@ -123,6 +125,8 @@ std::string manualTypedPass;
 uint32_t lastCursorBlinkMs = 0;
 size_t selectedDevice = 0;
 size_t selectedSetting = 0;
+size_t menuOrderSelected = 0;
+bool menuOrderGrabbed = false;
 size_t remotePage = 0;
 int batteryPct = 100;
 uint32_t lastBatteryPollMs = 0;
@@ -364,6 +368,8 @@ void renderCurrentScreen() {
     uiDrawWifiManual(wifiManual, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::HA_SETUP) {
     uiDrawHaSetup(haSetup, wifiState, batteryPct);
+  } else if (currentScreen == ScreenState::MENU_ORDER) {
+    uiDrawMenuOrder(appConfig.devices, menuOrderSelected, menuOrderGrabbed, wifiState, batteryPct);
   } else if (currentScreen == ScreenState::ABOUT) {
     const char* srcName = "Built-in";
     if (appConfig.source == ConfigSource::SD_CARD) {
@@ -387,7 +393,7 @@ void renderCurrentScreen() {
     formatConfigReloadLabel(reloadBuf, sizeof(reloadBuf));
     uiDrawSettings(selectedSetting, wifiManager.getSnapshot(), batteryPct, appPrefs,
                    bleIsConnected(), reloadBuf, imuAvailable, sttSourceLabel(), haSourceLabel(),
-                   !effectiveHaToken().empty());
+                   !effectiveHaToken().empty(), hiddenDeviceCount(appConfig.devices));
   } else if (currentScreen == ScreenState::LAUNCHER) {
     uiDrawLauncher(appConfig.devices, selectedDevice, batteryPct,
                    configSourceLabel(appConfig.source), wifiState);
@@ -785,19 +791,31 @@ bool reloadAppConfig() {
   }
   appConfig = loadDeviceConfig(storedHaCredentials());
   appendSettingsCard(appConfig);
+  applyMenuOrder(&appConfig.devices, appPrefs.menuOrder);
+  applyHiddenMenus(&appConfig.devices, appPrefs.hiddenMenus);
   haStateTracker.reset(millis());
   wifiManager.setConfigSource(configSourceLabel(appConfig.source));
 
   const size_t settingsIdx = appConfig.devices.size() - 1;
   if (currentScreen == ScreenState::SETTINGS || currentScreen == ScreenState::WIFI_MANUAL ||
-      currentScreen == ScreenState::HA_SETUP || currentScreen == ScreenState::ABOUT ||
-      currentScreen == ScreenState::IR_LEARN ||
+      currentScreen == ScreenState::HA_SETUP || currentScreen == ScreenState::MENU_ORDER ||
+      currentScreen == ScreenState::ABOUT || currentScreen == ScreenState::IR_LEARN ||
       (currentScreen == ScreenState::WIFI && wifiReturnScreen == ScreenState::SETTINGS) ||
       prevWasSettings) {
     selectedDevice = settingsIdx;
+    if (currentScreen == ScreenState::MENU_ORDER) {
+      const size_t reorderCount = reorderableDeviceCount(appConfig.devices);
+      if (reorderCount == 0) {
+        menuOrderSelected = 0;
+        menuOrderGrabbed = false;
+      } else if (menuOrderSelected >= reorderCount) {
+        menuOrderSelected = reorderCount - 1;
+        menuOrderGrabbed = false;
+      }
+    }
   } else if (currentScreen == ScreenState::REMOTE) {
     const int idx = findDeviceIndexByName(appConfig.devices, prevDeviceName);
-    if (idx >= 0) {
+    if (idx >= 0 && !appConfig.devices[static_cast<size_t>(idx)].hidden) {
       selectedDevice = static_cast<size_t>(idx);
       const bool nowIsBle = appConfig.devices[selectedDevice].mode == DeviceMode::BLE_KEYBOARD;
       if (prevWasBle != nowIsBle) {
@@ -818,13 +836,15 @@ bool reloadAppConfig() {
         bleSetAdvertising(false);
       }
       currentScreen = ScreenState::LAUNCHER;
-      selectedDevice = 0;
+      selectedDevice = ensureVisibleDeviceIndex(appConfig.devices, 0);
       remotePage = 0;
       snprintf(statusText, sizeof(statusText), "Ready");
     }
   } else {
     const int idx = findDeviceIndexByName(appConfig.devices, prevDeviceName);
-    selectedDevice = idx >= 0 ? static_cast<size_t>(idx) : 0;
+    selectedDevice = (idx >= 0 && !appConfig.devices[static_cast<size_t>(idx)].hidden)
+                         ? static_cast<size_t>(idx)
+                         : ensureVisibleDeviceIndex(appConfig.devices, 0);
   }
 
   reloadFeedbackUntilMs = millis() + RELOAD_FEEDBACK_MS;
@@ -1267,6 +1287,83 @@ void handleKey(char key, bool fnHeld) {
     return;
   }
 
+  if (currentScreen == ScreenState::MENU_ORDER) {
+    if (key == '`' || key == 0x1B) {
+      menuOrderGrabbed = false;
+      currentScreen = ScreenState::SETTINGS;
+      renderCurrentScreen();
+      return;
+    }
+    const size_t reorderCount = reorderableDeviceCount(appConfig.devices);
+    if (key == 'r' || key == 'R') {
+      std::string focusedName;
+      if (menuOrderSelected < reorderCount && menuOrderSelected < appConfig.devices.size()) {
+        focusedName = appConfig.devices[menuOrderSelected].name;
+      }
+      menuOrderGrabbed = false;
+      appPrefs.menuOrder.clear();
+      appPrefs.hiddenMenus.clear();
+      saveMenuOrder(appPrefs.menuOrder);
+      saveHiddenMenus(appPrefs.hiddenMenus);
+      reloadAppConfig();
+      const int idx = findDeviceIndexByName(appConfig.devices, focusedName);
+      menuOrderSelected = idx >= 0 ? static_cast<size_t>(idx) : 0;
+      playClickTone();
+      renderCurrentScreen();
+      return;
+    }
+    if (reorderCount == 0) {
+      return;
+    }
+    if (menuOrderSelected >= reorderCount) {
+      menuOrderSelected = reorderCount - 1;
+    }
+    if (key == 'h' || key == 'H' || key == ' ') {
+      menuOrderGrabbed = false;
+      if (toggleDeviceHidden(&appConfig.devices, menuOrderSelected)) {
+        appPrefs.hiddenMenus = extractHiddenMenus(appConfig.devices);
+        saveHiddenMenus(appPrefs.hiddenMenus);
+        playClickTone();
+        renderCurrentScreen();
+      }
+    } else if (key == '\n') {
+      if (reorderCount > 1) {
+        menuOrderGrabbed = !menuOrderGrabbed;
+        playClickTone();
+        renderCurrentScreen();
+      }
+    } else if (key == ',' || key == '/') {
+      const int delta = (key == ',') ? -1 : 1;
+      size_t newIdx = menuOrderSelected;
+      if (moveReorderableDevice(&appConfig.devices, menuOrderSelected, delta, &newIdx)) {
+        menuOrderSelected = newIdx;
+        appPrefs.menuOrder = extractMenuOrder(appConfig.devices);
+        saveMenuOrder(appPrefs.menuOrder);
+        playClickTone();
+        renderCurrentScreen();
+      }
+    } else if (key == ';' || key == '.') {
+      const int delta = (key == ';') ? -1 : 1;
+      if (menuOrderGrabbed) {
+        size_t newIdx = menuOrderSelected;
+        if (moveReorderableDevice(&appConfig.devices, menuOrderSelected, delta, &newIdx)) {
+          menuOrderSelected = newIdx;
+          appPrefs.menuOrder = extractMenuOrder(appConfig.devices);
+          saveMenuOrder(appPrefs.menuOrder);
+          playClickTone();
+          renderCurrentScreen();
+        }
+      } else if (delta < 0 && menuOrderSelected > 0) {
+        --menuOrderSelected;
+        renderCurrentScreen();
+      } else if (delta > 0 && menuOrderSelected + 1 < reorderCount) {
+        ++menuOrderSelected;
+        renderCurrentScreen();
+      }
+    }
+    return;
+  }
+
   if (currentScreen == ScreenState::ABOUT) {
     if (key == '`' || key == 0x1B || key == '\n' || key == '\b') {
       currentScreen = ScreenState::SETTINGS;
@@ -1459,6 +1556,14 @@ void handleKey(char key, bool fnHeld) {
           }
           handled = true;
           break;
+        case SettingsItem::MENU_ORDER:
+          if (isConfirm) {
+            menuOrderSelected = 0;
+            menuOrderGrabbed = false;
+            currentScreen = ScreenState::MENU_ORDER;
+            handled = true;
+          }
+          break;
         case SettingsItem::RELOAD_CONFIG:
           if (isConfirm) {
             reloadAppConfig();
@@ -1494,17 +1599,15 @@ void handleKey(char key, bool fnHeld) {
   }
 
   if (currentScreen == ScreenState::LAUNCHER) {
-    if (key == ',') {
-      if (selectedDevice > 0) {
-        --selectedDevice;
-        renderCurrentScreen();
-      }
-    } else if (key == '/') {
-      if (selectedDevice + 1 < appConfig.devices.size()) {
-        ++selectedDevice;
+    if (key == ',' || key == '/') {
+      const size_t next =
+          stepVisibleDevice(appConfig.devices, selectedDevice, key == ',' ? -1 : 1);
+      if (next != selectedDevice) {
+        selectedDevice = next;
         renderCurrentScreen();
       }
     } else if (key == '\n') {
+      selectedDevice = ensureVisibleDeviceIndex(appConfig.devices, selectedDevice);
       if (appConfig.devices[selectedDevice].mode == DeviceMode::SETTINGS) {
         selectedSetting = 0;
         currentScreen = ScreenState::SETTINGS;
@@ -1642,7 +1745,7 @@ void applySerialScreenTarget(const SerialCommand& cmd) {
 
   switch (cmd.screen) {
     case SerialScreenTarget::LAUNCHER:
-      selectedDevice = 0;
+      selectedDevice = ensureVisibleDeviceIndex(appConfig.devices, 0);
       currentScreen = ScreenState::LAUNCHER;
       break;
     case SerialScreenTarget::REMOTE: {
@@ -1770,6 +1873,8 @@ void setup() {
 
   appConfig = loadDeviceConfig(storedHaCredentials());
   appendSettingsCard(appConfig);
+  applyMenuOrder(&appConfig.devices, appPrefs.menuOrder);
+  applyHiddenMenus(&appConfig.devices, appPrefs.hiddenMenus);
   irsend.begin();
   uiInit();
   WifiAppHooks wifiHooks;

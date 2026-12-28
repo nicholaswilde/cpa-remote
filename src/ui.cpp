@@ -6,6 +6,7 @@
 
 #include "ble_profile_utils.h"
 #include "config.h"
+#include "menu_order_utils.h"
 #include "power_policy.h"
 
 namespace {
@@ -227,7 +228,8 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Cardputer Adv Remote", batteryPct, wifiState);
 
-  const size_t count = devices.size();
+  const std::vector<size_t> visible = visibleDeviceIndices(devices);
+  const size_t count = visible.size();
   if (count == 0) {
     canvas.setFont(&fonts::Font2);
     canvas.setTextDatum(middle_center);
@@ -238,7 +240,15 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
     return;
   }
 
-  const Device& current = devices[selected];
+  size_t visPos = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (visible[i] == selected) {
+      visPos = i;
+      break;
+    }
+  }
+
+  const Device& current = devices[visible[visPos]];
 
   // Center card geometry
   constexpr int16_t cardW = 148;
@@ -251,8 +261,8 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
   constexpr int16_t sideGap = 10;
 
   // Left side-peek card + chevron
-  if (selected > 0) {
-    const Device& prev = devices[selected - 1];
+  if (visPos > 0) {
+    const Device& prev = devices[visible[visPos - 1]];
     canvas.fillRoundRect(cardX - sideGap - sideW, sideY, sideW, sideH, 8, Theme::MANTLE);
     canvas.drawRoundRect(cardX - sideGap - sideW, sideY, sideW, sideH, 8, prev.accentColor);
 
@@ -263,8 +273,8 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
   }
 
   // Right side-peek card + chevron
-  if (selected + 1 < count) {
-    const Device& next = devices[selected + 1];
+  if (visPos + 1 < count) {
+    const Device& next = devices[visible[visPos + 1]];
     canvas.fillRoundRect(cardX + cardW + sideGap, sideY, sideW, sideH, 8, Theme::MANTLE);
     canvas.drawRoundRect(cardX + cardW + sideGap, sideY, sideW, sideH, 8, next.accentColor);
 
@@ -298,7 +308,7 @@ void uiDrawLauncher(const std::vector<Device>& devices, size_t selected, int bat
   const int16_t totalDotW = static_cast<int16_t>((dotCount - 1) * dotSpacing);
   const int16_t dotStartX = (SCREEN_WIDTH - totalDotW) / 2;
   constexpr int16_t dotY = 110;
-  const size_t activeDot = selected < dotCount ? selected : dotCount - 1;
+  const size_t activeDot = visPos < dotCount ? visPos : dotCount - 1;
   for (size_t i = 0; i < dotCount; ++i) {
     const int16_t dx = dotStartX + static_cast<int16_t>(i * dotSpacing);
     if (i == activeDot) {
@@ -555,7 +565,7 @@ void uiDrawWifiScreen(const WifiSnapshot& wifi, int batteryPct) {
 void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected, const char* configReloadLabel,
                     bool imuAvailable, const char* sttSourceLabel, const char* haSourceLabel,
-                    bool haTokenSet) {
+                    bool haTokenSet, size_t hiddenMenuCount) {
   canvas.fillScreen(Theme::BG);
   drawStatusBar("Settings", batteryPct, wifi.state);
 
@@ -673,6 +683,18 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
   }
   const char* haPollVal = prefs.haStatePollEnabled ? "ON" : "OFF";
   const uint16_t haPollColor = prefs.haStatePollEnabled ? Theme::BATTERY_OK : Theme::SUBTEXT;
+  char menuOrderBuf[16];
+  const char* menuOrderVal = "Default >";
+  uint16_t menuOrderColor = Theme::SUBTEXT;
+  if (hiddenMenuCount > 0) {
+    snprintf(menuOrderBuf, sizeof(menuOrderBuf), "%u hid >",
+             static_cast<unsigned>(hiddenMenuCount));
+    menuOrderVal = menuOrderBuf;
+    menuOrderColor = Theme::ACCENT_SETTINGS;
+  } else if (!prefs.menuOrder.empty()) {
+    menuOrderVal = "Custom >";
+    menuOrderColor = Theme::ACCENT_SETTINGS;
+  }
 
   struct SettingsRow {
     const char* label;
@@ -700,6 +722,7 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
       {"IR Learn", "Start >", Theme::ACCENT_TV},
       {"IR RX Pin", irRxVal, Theme::ACCENT_TV},
       {"Voice STT", sttVal, sttColor},
+      {"Remote Menus", menuOrderVal, menuOrderColor},
       {"Reload Config", reloadVal, reloadColor},
       {"About", "v" FW_VERSION " >", Theme::SUBTEXT},
   };
@@ -1279,6 +1302,150 @@ void uiDrawAbout(WifiState wifiState, int batteryPct, const char* configSourceNa
   canvas.setTextDatum(bottom_center);
   canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
   canvas.drawString("Ent / `:Back to Settings", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+
+  canvas.pushSprite(0, 0);
+}
+
+void uiDrawMenuOrder(const std::vector<Device>& devices, size_t selected, bool grabbed,
+                     WifiState wifiState, int batteryPct) {
+  canvas.fillScreen(Theme::BG);
+  drawStatusBar("Remote Menus", batteryPct, wifiState);
+
+  std::vector<size_t> remoteIndices;
+  std::vector<size_t> visiblePos;
+  remoteIndices.reserve(devices.size());
+  visiblePos.reserve(devices.size());
+  size_t nextVisPos = 1;
+  for (size_t i = 0; i < devices.size(); ++i) {
+    if (devices[i].mode != DeviceMode::SETTINGS) {
+      remoteIndices.push_back(i);
+      visiblePos.push_back(devices[i].hidden ? 0 : nextVisPos++);
+    }
+  }
+
+  const size_t count = remoteIndices.size();
+  if (count == 0) {
+    canvas.setFont(&fonts::Font0);
+    canvas.setTextDatum(middle_center);
+    canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
+    canvas.drawString("No remotes to order", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2);
+
+    canvas.setTextDatum(bottom_center);
+    canvas.drawString("`:Back to Settings", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
+    canvas.pushSprite(0, 0);
+    return;
+  }
+
+  if (selected >= count) {
+    selected = count - 1;
+  }
+
+  constexpr int16_t rowX = 8;
+  constexpr int16_t rowW = SCREEN_WIDTH - 16;
+  constexpr int16_t rowH = 17;
+  constexpr int16_t rowGap = 2;
+  constexpr int16_t startY = 25;
+  constexpr size_t visibleRows = 5;
+
+  size_t windowStart =
+      (count > visibleRows && selected >= visibleRows) ? (selected - visibleRows + 1) : 0;
+  if (count > visibleRows && windowStart > count - visibleRows) {
+    windowStart = count - visibleRows;
+  }
+  const size_t renderCount = count < visibleRows ? count : visibleRows;
+
+  char labelBuf[32];
+  canvas.setFont(&fonts::Font0);
+
+  for (size_t slot = 0; slot < renderCount; ++slot) {
+    const size_t i = windowStart + slot;
+    const Device& dev = devices[remoteIndices[i]];
+    const bool isSelected = (i == selected);
+    const bool isGrabbed = isSelected && grabbed;
+    const bool isHidden = dev.hidden;
+    const int16_t y = startY + static_cast<int16_t>(slot) * (rowH + rowGap);
+    const int16_t midY = y + (rowH / 2);
+    const uint16_t accent = dev.accentColor != 0 ? dev.accentColor : Theme::ACCENT_SETTINGS;
+    const uint16_t barColor = isHidden ? Theme::OVERLAY1 : accent;
+    const uint16_t bg = isSelected ? Theme::SURFACE : Theme::MANTLE;
+    const uint16_t border =
+        isGrabbed ? Theme::HA_ON
+                  : (isSelected ? (isHidden ? Theme::WIFI_ERROR : accent) : Theme::SURFACE);
+    const uint16_t labelColor =
+        isHidden ? (isSelected ? Theme::SUBTEXT : Theme::OVERLAY1)
+                 : (isSelected ? Theme::TEXT : Theme::SUBTEXT);
+
+    canvas.fillRoundRect(rowX, y, rowW, rowH, 4, bg);
+    canvas.drawRoundRect(rowX, y, rowW, rowH, 4, border);
+    canvas.fillRoundRect(rowX + 4, y + 3, 3, 11, 1, barColor);
+
+    const char* prefix = isGrabbed ? "*" : (isSelected ? ">" : " ");
+    if (isHidden) {
+      snprintf(labelBuf, sizeof(labelBuf), "%s-  %.17s", prefix, dev.name.c_str());
+    } else {
+      snprintf(labelBuf, sizeof(labelBuf), "%s%u. %.17s", prefix,
+               static_cast<unsigned>(visiblePos[i]), dev.name.c_str());
+    }
+    canvas.setTextDatum(middle_left);
+    canvas.setTextColor(labelColor, bg);
+    canvas.drawString(labelBuf, rowX + 10, midY);
+
+    const char* rightText = "";
+    uint16_t rightColor = Theme::SUBTEXT;
+    if (isGrabbed) {
+      rightText = "MOVE";
+      rightColor = Theme::HA_ON;
+    } else if (isHidden) {
+      rightText = "HIDE";
+      rightColor = isSelected ? Theme::WIFI_ERROR : Theme::OVERLAY1;
+    } else if (isSelected) {
+      if (count <= 1) {
+        rightText = "1/1";
+        rightColor = Theme::SUBTEXT;
+      } else if (i == 0) {
+        rightText = "  >";
+        rightColor = Theme::ACCENT_SETTINGS;
+      } else if (i + 1 == count) {
+        rightText = "<  ";
+        rightColor = Theme::ACCENT_SETTINGS;
+      } else {
+        rightText = "< >";
+        rightColor = Theme::ACCENT_SETTINGS;
+      }
+    } else if (dev.mode == DeviceMode::BLE_KEYBOARD) {
+      rightText = "BLE";
+      rightColor = Theme::ACCENT_BLE;
+    } else if (dev.mode == DeviceMode::WEBHOOK) {
+      rightText = "WEB";
+      rightColor = Theme::ACCENT_WIFI;
+    } else {
+      rightText = "IR";
+      rightColor = Theme::SUBTEXT;
+    }
+    canvas.setTextDatum(middle_right);
+    canvas.setTextColor(rightColor, bg);
+    canvas.drawString(rightText, rowX + rowW - 8, midY);
+  }
+
+  if (count > visibleRows) {
+    constexpr int16_t trackX = SCREEN_WIDTH - 4;
+    constexpr int16_t trackY = startY;
+    constexpr int16_t trackH = static_cast<int16_t>(visibleRows * rowH + (visibleRows - 1) * rowGap);
+    const int16_t thumbH = static_cast<int16_t>((trackH * visibleRows) / count);
+    const int16_t maxThumbOffset = trackH - thumbH;
+    const int16_t thumbY =
+        trackY + static_cast<int16_t>((maxThumbOffset * windowStart) / (count - visibleRows));
+    canvas.fillRoundRect(trackX, trackY, 2, trackH, 1, Theme::MANTLE);
+    canvas.fillRoundRect(trackX, thumbY, 2, thumbH, 1, Theme::ACCENT_SETTINGS);
+  }
+
+  const bool selectedHidden = devices[remoteIndices[selected]].hidden;
+  canvas.setTextDatum(bottom_center);
+  canvas.setTextColor(Theme::SUBTEXT, Theme::BG);
+  canvas.drawString(grabbed ? ";/. Move | Ent Drop | `:Back"
+                            : (selectedHidden ? ";/. ,/ Mov | h:Show | r:Rst | `:Bk"
+                                              : ";/. ,/ Mov | h:Hide | r:Rst | `:Bk"),
+                    SCREEN_WIDTH / 2, SCREEN_HEIGHT - 3);
 
   canvas.pushSprite(0, 0);
 }

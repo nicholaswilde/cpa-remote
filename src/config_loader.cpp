@@ -1541,16 +1541,22 @@ StartupSelection resolveStartupDevice(const std::vector<Device>& devices,
                                       const std::string& jsonDefaultDevice) {
   StartupSelection sel;
   int idx = findDeviceIndexByName(devices, nvsLastDevice);
-  if (idx >= 0) {
+  if (idx >= 0 && !devices[static_cast<size_t>(idx)].hidden) {
     sel.deviceIndex = static_cast<size_t>(idx);
     sel.openRemote = true;
     return sel;
   }
   idx = findDeviceIndexByName(devices, jsonDefaultDevice);
-  if (idx >= 0) {
+  if (idx >= 0 && !devices[static_cast<size_t>(idx)].hidden) {
     sel.deviceIndex = static_cast<size_t>(idx);
     sel.openRemote = true;
     return sel;
+  }
+  for (size_t i = 0; i < devices.size(); ++i) {
+    if (devices[i].mode == DeviceMode::SETTINGS || !devices[i].hidden) {
+      sel.deviceIndex = i;
+      break;
+    }
   }
   return sel;
 }

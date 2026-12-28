@@ -3,8 +3,10 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
 #include "config.h"
+#include "menu_order_utils.h"
 #include "power_policy.h"
 
 struct AppPrefs {
@@ -23,6 +25,8 @@ struct AppPrefs {
   std::string haUrl;
   std::string haToken;
   bool haStatePollEnabled = true;
+  std::vector<std::string> menuOrder;
+  std::vector<std::string> hiddenMenus;
 };
 
 AppPrefs loadAppPrefs();
@@ -42,3 +46,5 @@ void saveSttUrl(const std::string& url);
 void saveHaUrl(const std::string& url);
 void saveHaToken(const std::string& token);
 void saveHaStatePollEnabled(bool enabled);
+void saveMenuOrder(const std::vector<std::string>& order);
+void saveHiddenMenus(const std::vector<std::string>& hidden);

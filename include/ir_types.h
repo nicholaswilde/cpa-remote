@@ -90,6 +90,7 @@ struct Device {
   std::string bleName;
   std::string nowPlayingUrl;
   bool haStatePoll = true;
+  bool hidden = false;
   std::vector<IrCommand> commands;
   std::vector<IrCommand> hybridIrCommands;
 };

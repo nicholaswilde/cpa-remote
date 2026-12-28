@@ -443,6 +443,19 @@ void test_startup_device_resolution() {
   StartupSelection s4 = resolveStartupDevice(devices, "", "");
   TEST_ASSERT_FALSE(s4.openRemote);
   TEST_ASSERT_EQUAL_UINT(0, s4.deviceIndex);
+
+  // Hidden NVS/default devices are skipped, falling back to first visible device.
+  devices[0].hidden = true;
+  devices[2].hidden = true;
+  StartupSelection s5 = resolveStartupDevice(devices, "LG TV", "Apple TV");
+  TEST_ASSERT_FALSE(s5.openRemote);
+  TEST_ASSERT_EQUAL_UINT(1, s5.deviceIndex);
+
+  // When all remotes are hidden, startup lands on Settings.
+  devices[1].hidden = true;
+  StartupSelection s6 = resolveStartupDevice(devices, "BLE Remote", "LG TV");
+  TEST_ASSERT_FALSE(s6.openRemote);
+  TEST_ASSERT_EQUAL_UINT(3, s6.deviceIndex);
 }
 
 void test_wave4_protocols_json_and_flipper() {

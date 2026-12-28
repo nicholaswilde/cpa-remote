@@ -31,6 +31,7 @@ enum class SettingsItem : size_t {
   IR_LEARN,
   IR_RX_PIN,
   VOICE_STT,
+  MENU_ORDER,
   RELOAD_CONFIG,
   ABOUT,
   COUNT,
@@ -116,9 +117,12 @@ void uiDrawSettings(size_t selected, const WifiSnapshot& wifi, int batteryPct,
                     const AppPrefs& prefs, bool bleConnected,
                     const char* configReloadLabel = "", bool imuAvailable = true,
                     const char* sttSourceLabel = "None",
-                    const char* haSourceLabel = "None", bool haTokenSet = false);
+                    const char* haSourceLabel = "None", bool haTokenSet = false,
+                    size_t hiddenMenuCount = 0);
 void uiDrawWifiManual(const WifiManualView& view, WifiState wifiState, int batteryPct);
 void uiDrawHaSetup(const HaSetupView& view, WifiState wifiState, int batteryPct);
 void uiDrawAbout(WifiState wifiState, int batteryPct, const char* configSourceName,
                  size_t deviceCount);
+void uiDrawMenuOrder(const std::vector<Device>& devices, size_t selected, bool grabbed,
+                     WifiState wifiState, int batteryPct);
 void uiDrawIrLearn(const IrLearnView& view, WifiState wifiState, int batteryPct);

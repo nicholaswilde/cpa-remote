@@ -23,6 +23,8 @@ AppPrefs loadAppPrefs() {
     out.haUrl = prefs.getString("ha_url", "").c_str();
     out.haToken = prefs.getString("ha_tok", "").c_str();
     out.haStatePollEnabled = prefs.getBool("ha_poll", true);
+    out.menuOrder = parseMenuOrder(prefs.getString("menu_ord", "").c_str());
+    out.hiddenMenus = parseMenuOrder(prefs.getString("menu_hid", "").c_str());
     prefs.end();
   }
   return out;
@@ -160,6 +162,32 @@ void saveHaStatePollEnabled(bool enabled) {
   Preferences prefs;
   if (prefs.begin(APP_NVS_NAMESPACE, false)) {
     prefs.putBool("ha_poll", enabled);
+    prefs.end();
+  }
+}
+
+void saveMenuOrder(const std::vector<std::string>& order) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    const std::string encoded = serializeMenuOrder(order);
+    if (encoded.empty()) {
+      prefs.remove("menu_ord");
+    } else {
+      prefs.putString("menu_ord", encoded.c_str());
+    }
+    prefs.end();
+  }
+}
+
+void saveHiddenMenus(const std::vector<std::string>& hidden) {
+  Preferences prefs;
+  if (prefs.begin(APP_NVS_NAMESPACE, false)) {
+    const std::string encoded = serializeMenuOrder(hidden);
+    if (encoded.empty()) {
+      prefs.remove("menu_hid");
+    } else {
+      prefs.putString("menu_hid", encoded.c_str());
+    }
     prefs.end();
   }
 }
